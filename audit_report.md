@@ -183,6 +183,50 @@ This audit covers the complete backend (`Express`, `MongoDB/Mongoose`, `Socket.I
 
 ---
 
+## 6. QA & Testing Architecture (ESLint, Vitest, Playwright)
+
+Before applying fixes, a full-stack QA & regression test harness was established to verify every phase objectively.
+
+### 6.1 Test Stack & Configuration
+| Layer | Tooling | Config / Entry | Scripts |
+| :--- | :--- | :--- | :--- |
+| **Backend Lint** | ESLint (`@eslint/js`, Node ESM) | [backend/eslint.config.js](file:///d:/React%20practice/Live%20Chat%20app/backend/eslint.config.js) | `cd backend && npm run lint` |
+| **Backend Unit/API** | Vitest + Supertest | [backend/vitest.config.js](file:///d:/React%20practice/Live%20Chat%20app/backend/vitest.config.js) | `cd backend && npm test` |
+| **Frontend Lint** | ESLint + React Hooks + Refresh | [frontend/eslint.config.js](file:///d:/React%20practice/Live%20Chat%20app/frontend/eslint.config.js) | `cd frontend && npm run lint` |
+| **Frontend Unit/UI** | Vitest + Testing Library + jsdom | [frontend/vitest.config.js](file:///d:/React%20practice/Live%20Chat%20app/frontend/vitest.config.js), [setup.js](file:///d:/React%20practice/Live%20Chat%20app/frontend/src/tests/setup.js) | `cd frontend && npm test` |
+| **E2E Browser** | Playwright (Chromium) | [frontend/playwright.config.js](file:///d:/React%20practice/Live%20Chat%20app/frontend/playwright.config.js) | `cd frontend && npm run test:e2e` |
+
+### 6.2 Current QA Suites & Baseline Results
+1. **Backend Security Suite ([phase1.security.test.js](file:///d:/React%20practice/Live%20Chat%20app/backend/tests/phase1.security.test.js))** — *Baseline: 1 passed, 5 failed (reproducing Phase 1 breaches)*
+   - Rejects `twoFactorToken` (`action: "2fa_verify"`) on `Auth`-protected routes *(currently fails: returns 200)*.
+   - Rejects tokens missing `tokenVersion` claim *(currently fails: returns 200)*.
+   - Accepts valid `tokenType: "auth"` tokens with matching `tokenVersion` *(passes)*.
+   - Prevents `rateLimiter` bypass via spoofed `X-Forwarded-For` headers *(currently fails: returns 200 instead of 429)*.
+   - Verifies `cloudinary.js` has no hardcoded production credentials *(currently fails: falls back to `dchfzng55`)*.
+   - Rejects NoSQL operator injection (`{ email: { $ne: null } }`) in `POST /password/forgot` *(currently fails: not validated)*.
+2. **Frontend Unit Suite ([phase1.frontend.test.jsx](file:///d:/React%20practice/Live%20Chat%20app/frontend/src/tests/phase1.frontend.test.jsx))** — *Baseline: 2 passed, 1 failed*
+   - `ProtectedRoute` redirects to `/login` when token is missing *(passes)*.
+   - `ProtectedRoute` redirects to `/login` when token is `"undefined"` or `"null"` *(currently fails: renders protected route)*.
+   - `EncryptionUtils` `E2:` authenticated encryption/decryption round-trip *(passes)*.
+3. **Playwright E2E Suite ([smoke.spec.js](file:///d:/React%20practice/Live%20Chat%20app/frontend/e2e/smoke.spec.js))** — *Baseline: 2 passed, 1 failed*
+   - Home page `/` renders with zero uncaught page errors *(passes)*.
+   - Unauthenticated visit to `/chat` redirects to `/login` *(passes)*.
+   - `"Forgot password?"` link on `/login` navigates to `/password/forgot` without 404 *(currently fails: navigates to `/forgot-password`)*.
+4. **ESLint Baseline**
+   - Backend: 6 errors (`no-unused-vars` in `message.controller.js`, `user.controller.js`, `error.middleware.js`, `chat.routes.js`).
+   - Frontend: 5 errors (unused `getApiBaseUrl`) + 28 `react-hooks` / `react-refresh` warnings.
+
+### 6.3 Testing Flow & Verification Gate (Per Phase)
+For every remediation phase:
+1. **Red (Pre-Fix):** Write/extend Vitest & Playwright assertions for the target phase vulnerabilities/bugs and confirm they reproduce the failure.
+2. **Implement:** Apply the phase fixes cleanly in `backend/` and/or `frontend/`.
+3. **Green (Post-Fix):** Run all 5 verification gates and require 0 failures before moving to the next phase:
+   - `cd backend && npm run lint && npm test`
+   - `cd frontend && npm run lint && npm test`
+   - `cd frontend && npm run test:e2e`
+
+---
+
 ## Recommended One-by-One Remediation Roadmap
 
 1. **Phase 1 — Emergency Security & Secrets (Backend):**
@@ -190,19 +234,24 @@ This audit covers the complete backend (`Express`, `MongoDB/Mongoose`, `Socket.I
    - Fix the `twoFactorToken` 2FA bypass & `tokenVersion` checks in `Auth.js`, `/media/:filename`, and `io.use`.
    - Fix `/media/:filename` fail-open authorization & delete physical media on `forEveryone` / `DeleteGroup`.
    - Lock down CORS (`*.vercel.app` removal), `rateLimiter.js` (`req.ip`), 250MB JSON body limit, and `forgotPassword` NoSQL injection.
+   - **QA Gate:** Expand `phase1.security.test.js` with CORS, `/media/:filename`, and body-limit tests; all backend Vitest + ESLint checks must pass.
 2. **Phase 2 — Account, 2FA & Data Privacy:**
    - Replace `"-password"` projections with explicit safe allowlists and `select: false` on `user.model.js` sensitive fields.
    - Harden `setupTwoFactor` / `confirmTwoFactor` / `disableTwoFactor` and align `TwoFactorModal.jsx`.
    - Enforce `blockedUsers` in `Alluser` / `sendRequest`, align password policies, and fix `LoginForm.jsx` `/password/forgot` route.
+   - **QA Gate:** Add Vitest tests for 2FA setup/disable + projection sanitization, fix `ProtectedRoute`, and pass Playwright `/password/forgot` E2E test.
 3. **Phase 3 — Chat Idempotency & Server-Authoritative Real-Time Flow:**
    - Add unique partial index on `idempotencyKey` (`Message.model.js`) and `directKey` (`Chatroom.model.js`).
    - Move Socket.IO message/edit/delete/reaction/poll/read broadcasts into `message.controller.js` (removing client-relayed mutation spoofing).
    - Fix `votePoll` & `reactToMessage` atomicity/validation, and add frontend `isSending` lock + `clientMessageId` + `Send` deduplication + `AllMessages` `AbortController`.
+   - **QA Gate:** Add Vitest concurrency/idempotency tests (`sendMessage`, `votePoll`, `reactToMessage`, `Send` dedup) and Playwright multi-send/chat-switch E2E tests.
 4. **Phase 4 — E2EE Key Integrity & Security:**
    - Fix `"Generate New Backup"` in `Account.jsx` so it re-wraps the existing key instead of overwriting it.
    - Remove 2-part unauthenticated `E2:` decryption fallback.
    - Fix `LeaveGroup` / `AddinGroup` / `RemoveFromGroup` key rotation & `updateIdentityVault` validation.
+   - **QA Gate:** Add Vitest crypto regression tests for 2-part `E2:` rejection, backup re-wrap key preservation, and `updateIdentityVault` validation.
 5. **Phase 5 — Socket.IO, WebRTC & UI/UX Polish:**
    - Fix `SocketStates.jsx` (`socketInstance`, `s.io.on("reconnect")`), `Chat.jsx` listener churn, and `ChatBox.jsx` `.off(event, handler)`.
    - Harden WebRTC call authorization & `GroupCall` stream-ready queuing.
    - Fix hardcoded `localhost:4000` URLs, null crashes, `Yesmodal` `modalType`, `GroupSetting` rename input, logout cleanup, and accessibility.
+   - **QA Gate:** Add component & Playwright E2E tests for `Yesmodal`, `GroupSetting`, logout state reset, and 0 ESLint errors/warnings.
