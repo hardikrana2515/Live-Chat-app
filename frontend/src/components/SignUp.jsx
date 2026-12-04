@@ -1,6 +1,14 @@
 import React, { useState, useContext } from 'react';
 import userContext from '../contexts/UserContext/userContext';
-import { FiUser, FiAtSign, FiMail, FiPhone, FiLock, FiEye, FiEyeOff, FiArrowRight, FiAlertCircle } from 'react-icons/fi';
+import { FiUser, FiAtSign, FiMail, FiPhone, FiLock, FiEye, FiEyeOff, FiArrowRight, FiAlertCircle, FiCheck, FiCircle } from 'react-icons/fi';
+
+const PASSWORD_RULES = [
+    { id: 'length', label: '8+ characters', test: (p) => p.length >= 8 },
+    { id: 'upper', label: 'Uppercase letter (A-Z)', test: (p) => /[A-Z]/.test(p) },
+    { id: 'lower', label: 'Lowercase letter (a-z)', test: (p) => /[a-z]/.test(p) },
+    { id: 'number', label: 'Number (0-9)', test: (p) => /\d/.test(p) },
+    { id: 'special', label: 'Special character (!@#$...)', test: (p) => /[^A-Za-z0-9]/.test(p) },
+];
 
 const SignUp = () => {
     const { setLogin, signup, setError, error } = useContext(userContext);
@@ -31,9 +39,9 @@ const SignUp = () => {
             return;
         }
 
-        // Mirrors the backend rule (min 8 chars, uppercase, lowercase, digit)
-        if (credentials.password.length < 8 || !/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/.test(credentials.password)) {
-            setError('Password must be at least 8 characters and include uppercase, lowercase, and a number');
+        const unmetRule = PASSWORD_RULES.find((r) => !r.test(credentials.password));
+        if (unmetRule) {
+            setError('Password must be at least 8 characters and include uppercase, lowercase, a number, and a special character');
             return;
         }
 
@@ -252,6 +260,85 @@ const SignUp = () => {
                     </div>
                 </div>
             </div>
+
+            {/* Password Policy & Live Tracker */}
+            {(() => {
+                const pwd = credentials.password || '';
+                const results = PASSWORD_RULES.map((rule) => ({
+                    ...rule,
+                    met: rule.test(pwd),
+                }));
+                const metCount = results.filter((r) => r.met).length;
+                const strengthMeta =
+                    pwd.length === 0
+                        ? { label: 'Enter a password', color: 'text-[#7A7D85]', bar: 'bg-[var(--c-divider)]' }
+                        : metCount <= 2
+                            ? { label: 'Weak', color: 'text-[#DC2626]', bar: 'bg-[#DC2626]' }
+                            : metCount <= 4
+                                ? { label: 'Fair', color: 'text-[#D97706]', bar: 'bg-[#D97706]' }
+                                : { label: 'Strong', color: 'text-[#16A34A]', bar: 'bg-[#16A34A]' };
+                const passwordsMatch =
+                    credentials.cpassword.length > 0 && credentials.password === credentials.cpassword;
+
+                return (
+                    <div
+                        className="rounded-xl border border-[var(--c-divider)] bg-[#FAFAF7] p-3 space-y-2"
+                        aria-live="polite"
+                    >
+                        <div className="flex items-center justify-between text-[11px] font-semibold">
+                            <span className="text-[var(--c-secondary-ink)]">Password Policy</span>
+                            <span className={strengthMeta.color} data-testid="password-strength-label">
+                                {strengthMeta.label} ({metCount}/{PASSWORD_RULES.length})
+                            </span>
+                        </div>
+
+                        <div className="grid grid-cols-5 gap-1">
+                            {PASSWORD_RULES.map((rule, idx) => (
+                                <div
+                                    key={rule.id}
+                                    className={`h-1.5 rounded-full transition-colors duration-200 ${
+                                        idx < metCount ? strengthMeta.bar : 'bg-[var(--c-divider)]'
+                                    }`}
+                                />
+                            ))}
+                        </div>
+
+                        <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-0.5">
+                            {results.map((rule) => (
+                                <li
+                                    key={rule.id}
+                                    data-met={rule.met ? 'true' : 'false'}
+                                    className={`flex items-center gap-1.5 text-[11px] transition-colors ${
+                                        rule.met ? 'text-[#16A34A] font-medium' : 'text-[#7A7D85]'
+                                    }`}
+                                >
+                                    {rule.met ? (
+                                        <FiCheck className="text-xs shrink-0" />
+                                    ) : (
+                                        <FiCircle className="text-[10px] shrink-0 opacity-60" />
+                                    )}
+                                    <span>{rule.label}</span>
+                                </li>
+                            ))}
+                            {credentials.cpassword.length > 0 && (
+                                <li
+                                    data-met={passwordsMatch ? 'true' : 'false'}
+                                    className={`flex items-center gap-1.5 text-[11px] transition-colors ${
+                                        passwordsMatch ? 'text-[#16A34A] font-medium' : 'text-[#DC2626]'
+                                    }`}
+                                >
+                                    {passwordsMatch ? (
+                                        <FiCheck className="text-xs shrink-0" />
+                                    ) : (
+                                        <FiAlertCircle className="text-xs shrink-0" />
+                                    )}
+                                    <span>{passwordsMatch ? 'Passwords match' : 'Passwords do not match'}</span>
+                                </li>
+                            )}
+                        </ul>
+                    </div>
+                );
+            })()}
 
             {/* Submit Button */}
             <button

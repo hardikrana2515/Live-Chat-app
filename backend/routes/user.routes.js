@@ -46,7 +46,7 @@ UserRoutes.post("/register",
     [body("email").isEmail().withMessage("please enter valid e-mail"),
     body("password")
       .isLength({ min: 8 }).withMessage("Password length should be minimum 8")
-      .matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/).withMessage("Password must contain uppercase, lowercase, and a number"),
+      .matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9])/).withMessage("Password must contain uppercase, lowercase, number, and a special character"),
     body("phonenumber").isMobilePhone().withMessage("enter valid mobile number"),
     body("name").notEmpty().withMessage("Name is required"),
     body("userName").notEmpty().withMessage("Username is required")
@@ -93,7 +93,7 @@ UserRoutes.put(
   [
     body("password")
       .isLength({ min: 8 }).withMessage("Password length should be minimum 8")
-      .matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/).withMessage("Password must contain uppercase, lowercase, and a number"),
+      .matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9])/).withMessage("Password must contain uppercase, lowercase, number, and a special character"),
   ],
   validate,
   resetPassword

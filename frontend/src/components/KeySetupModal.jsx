@@ -6,7 +6,7 @@ import { IoCloseSharp } from 'react-icons/io5';
 import { toast } from 'react-toastify';
 
 const KeySetupModal = () => {
-  const { showSetupModal, setShowSetupModal, performInitialSetup } = useContext(userContext);
+  const { showSetupModal, setShowSetupModal, performInitialSetup, vaultData } = useContext(userContext);
 
   const [recoverySecret, setRecoverySecret] = useState('');
   const [copied, setCopied] = useState(false);
@@ -82,15 +82,17 @@ const KeySetupModal = () => {
         className="relative w-full max-w-lg bg-[var(--c-surface)] text-[var(--c-text)] border border-[var(--c-border)] rounded-2xl sm:rounded-3xl p-6 sm:p-7 shadow-2xl animate-fadeIn"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Dismiss Button (only allowed if confirmed or modal dismissible) */}
-        <button
-          type="button"
-          onClick={() => setShowSetupModal(false)}
-          className="absolute top-4 right-4 p-1.5 text-[var(--c-text-3)] hover:text-[var(--c-text)] hover:bg-[var(--c-hover)] rounded-full transition-all cursor-pointer"
-          aria-label="Close"
-        >
-          <IoCloseSharp className="text-xl" />
-        </button>
+        {/* Dismiss Button (only allowed when re-wrapping an existing vault) */}
+        {vaultData?.hasVault && (
+          <button
+            type="button"
+            onClick={() => setShowSetupModal(false)}
+            className="absolute top-4 right-4 p-1.5 text-[var(--c-text-3)] hover:text-[var(--c-text)] hover:bg-[var(--c-hover)] rounded-full transition-all cursor-pointer"
+            aria-label="Close"
+          >
+            <IoCloseSharp className="text-xl" />
+          </button>
+        )}
 
         {/* Icon & Title */}
         <div className="flex items-center gap-3.5 mb-4">

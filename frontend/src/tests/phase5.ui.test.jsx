@@ -4,6 +4,8 @@ import ChatBox from '../components/Chatbox.jsx';
 import ChatContext from '../contexts/ChatContext/chatcontext.js';
 import SocketContext from '../contexts/Socket.io.Context/socket.Context.js';
 import GroupSetting from '../components/GroupSetting.jsx';
+import SignUp from '../components/SignUp.jsx';
+import UserContext from '../contexts/UserContext/userContext.js';
 
 vi.mock('../components/Message.jsx', () => ({ default: () => <div>MockMessage</div> }));
 vi.mock('../components/TypingIndicator.jsx', () => ({ default: () => null }));
@@ -83,5 +85,29 @@ describe('Phase 5 UI/UX & Component Reliability QA Suite', () => {
     const input = screen.getByPlaceholderText('Original Name');
     fireEvent.change(input, { target: { value: '' } });
     expect(input.value).toBe('');
+  });
+
+  it('SignUp tracks password policy rules live (uppercase, lowercase, number, special char, 8+ chars)', () => {
+    render(
+      <UserContext.Provider
+        value={{
+          setLogin: vi.fn(),
+          signup: vi.fn(),
+          setError: vi.fn(),
+          error: '',
+        }}
+      >
+        <SignUp />
+      </UserContext.Provider>
+    );
+
+    const passwordInput = screen.getByPlaceholderText('At least 8 chars');
+    expect(screen.getByTestId('password-strength-label')).toHaveTextContent('Enter a password (0/5)');
+
+    fireEvent.change(passwordInput, { target: { id: 'password', value: 'Ab1' } });
+    expect(screen.getByTestId('password-strength-label')).toHaveTextContent('Fair (3/5)');
+
+    fireEvent.change(passwordInput, { target: { id: 'password', value: 'Abcdef1!' } });
+    expect(screen.getByTestId('password-strength-label')).toHaveTextContent('Strong (5/5)');
   });
 });

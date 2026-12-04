@@ -14,7 +14,7 @@ import {
 import userContext from '../contexts/UserContext/userContext';
 import { toast } from 'react-toastify';
 
-const TwoFactorModal = ({ isOpen, onClose }) => {
+const TwoFactorModal = ({ isOpen, onClose, mandatory = false }) => {
   const {
     user,
     get2FAStatus,
@@ -171,14 +171,16 @@ const TwoFactorModal = ({ isOpen, onClose }) => {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--c-overlay,#00000070)] backdrop-blur-md px-4 py-6 animate-fadeIn">
       <div className="bg-[var(--c-panel,#FFFFFF)] border border-[var(--c-line,#E2E8F0)] text-[var(--c-text,#0F172A)] w-full max-w-md rounded-3xl p-6 relative shadow-2xl flex flex-col max-h-[90vh] overflow-y-auto subtle-scrollbar">
-        {/* Close Button */}
-        <button
-          onClick={onClose}
-          className="absolute top-4 right-4 p-1.5 rounded-xl bg-[var(--c-surface-80,#F1F5F9)] text-[var(--c-text-2,#64748B)] hover:text-[var(--c-text,#0F172A)] transition"
-          title="Close"
-        >
-          <FiX className="text-lg" />
-        </button>
+        {/* Close Button (hidden during mandatory onboarding) */}
+        {!mandatory && (
+          <button
+            onClick={onClose}
+            className="absolute top-4 right-4 p-1.5 rounded-xl bg-[var(--c-surface-80,#F1F5F9)] text-[var(--c-text-2,#64748B)] hover:text-[var(--c-text,#0F172A)] transition"
+            title="Close"
+          >
+            <FiX className="text-lg" />
+          </button>
+        )}
 
         {/* Modal Header */}
         <div className="flex items-center gap-3 border-b border-[var(--c-line,#E2E8F0)] pb-4 mb-5">

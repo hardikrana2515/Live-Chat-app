@@ -43,16 +43,47 @@ const UserState = ({ children }) => {
     const [showSetupModal, setShowSetupModal] = useState(false);
     const [showRecoveryModal, setShowRecoveryModal] = useState(false);
     const [showResetModal, setShowResetModal] = useState(false);
+    const [show2FAOnboarding, setShow2FAOnboarding] = useState(false);
+    const [showAvatarOnboarding, setShowAvatarOnboarding] = useState(false);
     const navigate = useNavigate()
 
     // Make the active user available to the E2EE layer during render (before
     // any child effect runs) so key derivation works on first paint. (Issue 3.2)
     setCurrentUser(user?._id || null);
 
+    const needsAvatarOnboarding = (uid, targetUser) => {
+        if (!uid) return false;
+        if (localStorage.getItem(`talkyy_avatar_onboarding_done_${uid}`) === 'true') return false;
+        const avtar = targetUser?.avtar || '';
+        return !avtar || avtar.startsWith('data:image/svg+xml;base64,');
+    };
+
     const checkIdentityStatus = useCallback(async (targetUser = user) => {
         const uid = targetUser?._id;
         const token = targetUser?.token || localStorage.getItem("token");
         if (!uid || !token) return;
+
+        // Gate 1: Mandatory 2FA enrollment before Vault Backup & Chat
+        let twoFactorEnabled = Boolean(targetUser?.twoFactor?.enabled);
+        if (!twoFactorEnabled) {
+            try {
+                const twoFaRes = await API.get("user/2fa/status", {
+                    headers: { Authorization: token },
+                    withCredentials: true
+                });
+                twoFactorEnabled = Boolean(twoFaRes?.data?.data?.enabled);
+            } catch {
+                twoFactorEnabled = false;
+            }
+        }
+        if (!twoFactorEnabled) {
+            setShow2FAOnboarding(true);
+            setShowSetupModal(false);
+            setShowRecoveryModal(false);
+            setShowAvatarOnboarding(false);
+            return;
+        }
+        setShow2FAOnboarding(false);
 
         setIdentityState('CHECKING');
         try {
@@ -74,9 +105,14 @@ const UserState = ({ children }) => {
                         return;
                     }
                     setIdentityState('READY');
-                    // If local key is present but no vault is stored yet, prompt user to back it up
+                    // Gate 2: If local key is present but no vault is stored yet, prompt user to back it up
                     if (!data.hasVault) {
                         setShowSetupModal(true);
+                        return;
+                    }
+                    // Gate 3: Optional Profile Picture upload after 2FA & Vault are ready
+                    if (needsAvatarOnboarding(uid, targetUser)) {
+                        setShowAvatarOnboarding(true);
                     }
                     return;
                 }
@@ -178,7 +214,33 @@ const UserState = ({ children }) => {
             publicKeyFingerprint,
             vault
         });
+        setShowSetupModal(false);
         toast.success("Encryption key vault created successfully!");
+        if (needsAvatarOnboarding(uid, user)) {
+            setShowAvatarOnboarding(true);
+        }
+    };
+
+    const complete2FAOnboarding = async () => {
+        setShow2FAOnboarding(false);
+        await checkIdentityStatus({
+            ...user,
+            twoFactor: { ...(user?.twoFactor || {}), enabled: true },
+        });
+    };
+
+    const skipAvatarOnboarding = () => {
+        if (user?._id) {
+            localStorage.setItem(`talkyy_avatar_onboarding_done_${user._id}`, 'true');
+        }
+        setShowAvatarOnboarding(false);
+    };
+
+    const completeAvatarOnboarding = () => {
+        if (user?._id) {
+            localStorage.setItem(`talkyy_avatar_onboarding_done_${user._id}`, 'true');
+        }
+        setShowAvatarOnboarding(false);
     };
 
     const performIdentityRecovery = async (recoverySecret) => {
@@ -433,6 +495,8 @@ const UserState = ({ children }) => {
             setShowSetupModal(false);
             setShowRecoveryModal(false);
             setShowResetModal(false);
+            setShow2FAOnboarding(false);
+            setShowAvatarOnboarding(false);
             setCard(false);
             setSearchUser([]);
             setFriendRequests([]);
@@ -576,6 +640,11 @@ const UserState = ({ children }) => {
             showSetupModal, setShowSetupModal,
             showRecoveryModal, setShowRecoveryModal,
             showResetModal, setShowResetModal,
+            show2FAOnboarding, setShow2FAOnboarding,
+            complete2FAOnboarding,
+            showAvatarOnboarding,
+            skipAvatarOnboarding,
+            completeAvatarOnboarding,
             checkIdentityStatus,
             performInitialSetup,
             performIdentityRecovery,

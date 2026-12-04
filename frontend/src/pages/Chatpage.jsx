@@ -20,11 +20,13 @@ import LogoutModal from '../components/LogoutModal'
 import KeySetupModal from '../components/KeySetupModal'
 import KeyRecoveryModal from '../components/KeyRecoveryModal'
 import ResetIdentityModal from '../components/ResetIdentityModal'
+import TwoFactorModal from '../components/TwoFactorModal'
+import AvatarOnboardingModal from '../components/AvatarOnboardingModal'
 import { encryptMessage } from '../utils/EncryptionUtils'
 
 const Chatpage = () => {
 
-  const { card, pass, logoutModal } = useContext(userContext)
+  const { card, pass, logoutModal, show2FAOnboarding, complete2FAOnboarding } = useContext(userContext)
   const { groupchat, chatmodal, settingmodal, yesmodal, selectedchat, user, chat, setChat } = useContext(chatContext)
   const { Del, Send } = useContext(messageContext);
   const { socket, isConnected } = useContext(SocketContext);
@@ -255,9 +257,15 @@ const Chatpage = () => {
       {card && <Account />}
       {pass && <UpdatePassword />}
       {logoutModal && <LogoutModal />}
+      <TwoFactorModal
+        isOpen={show2FAOnboarding}
+        onClose={complete2FAOnboarding}
+        mandatory
+      />
       <KeySetupModal />
       <KeyRecoveryModal />
       <ResetIdentityModal />
+      <AvatarOnboardingModal />
 
       {/* Call Modals (global: work even with no chat open) */}
       {callData?.isIncoming && !inCall && !inGroupCall && (
