@@ -2,11 +2,11 @@ import React, { useEffect, useRef, useState } from 'react';
 import Peer from 'simple-peer';
 import { toast } from 'react-toastify';
 import { IoMic, IoMicOff, IoVideocam, IoVideocamOff, IoCall, IoPeople } from "react-icons/io5";
+import { getSafeMediaUrl } from '../contexts/Api.js';
 
 const getAvatarUrl = (avatar) => {
     if (!avatar) return '/avtar.png';
-    if (avatar.startsWith('data:') || avatar.startsWith('http')) return avatar;
-    return `http://localhost:4000${avatar}`;
+    return getSafeMediaUrl(avatar) || '/avtar.png';
 };
 
 const formatDuration = (seconds) => {
@@ -180,7 +180,7 @@ const GroupCall = ({ socket, user, chat, callType = 'video', onEndCall, isInitia
                 }
             } catch (err) {
                 console.error("[GroupCall] Failed to acquire media:", err);
-                alert(`Cannot access media devices: ${err.message}. Please check permissions.`);
+                toast.error(`Cannot access media devices: ${err.message}. Please check permissions.`);
                 handleLeave();
             }
         };

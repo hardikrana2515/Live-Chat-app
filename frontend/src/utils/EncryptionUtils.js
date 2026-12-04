@@ -38,22 +38,18 @@ const e2EncryptBody = (text, key) => {
 const e2DecryptBody = (ivBody, key) => {
     try {
         const parts = ivBody.split('.');
-        if (parts.length === 3) {
-            const [ivB64, body, mac] = parts;
-            const expectedMac = CryptoJS.HmacSHA256(`${ivB64}.${body}`, key).toString();
-            if (mac !== expectedMac) {
-                console.warn("[E2EE] Ciphertext authentication check failed (HMAC mismatch) - potential tampering detected.");
-                return null;
-            }
-            const iv = CryptoJS.enc.Base64.parse(ivB64);
-            return CryptoJS.AES.decrypt(body, key, { iv }).toString(CryptoJS.enc.Utf8) || null;
-        } else if (parts.length === 2) {
-            // Backward-compatible 2-part format
-            const [ivB64, body] = parts;
-            const iv = CryptoJS.enc.Base64.parse(ivB64);
-            return CryptoJS.AES.decrypt(body, key, { iv }).toString(CryptoJS.enc.Utf8) || null;
+        if (parts.length !== 3) {
+            console.warn("[E2EE] Rejected unauthenticated E2 ciphertext format.");
+            return null;
         }
-        return null;
+        const [ivB64, body, mac] = parts;
+        const expectedMac = CryptoJS.HmacSHA256(`${ivB64}.${body}`, key).toString();
+        if (mac !== expectedMac) {
+            console.warn("[E2EE] Ciphertext authentication check failed (HMAC mismatch) - potential tampering detected.");
+            return null;
+        }
+        const iv = CryptoJS.enc.Base64.parse(ivB64);
+        return CryptoJS.AES.decrypt(body, key, { iv }).toString(CryptoJS.enc.Utf8) || null;
     } catch {
         return null; // wrong key / corrupted ciphertext — never throws
     }

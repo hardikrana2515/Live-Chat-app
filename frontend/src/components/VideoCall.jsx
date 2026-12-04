@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Peer from 'simple-peer';
+import { toast } from 'react-toastify';
 import { IoMic, IoMicOff, IoVideocam, IoVideocamOff, IoCall } from "react-icons/io5";
+import { getSafeMediaUrl } from '../contexts/Api.js';
 
 const getAvatarUrl = (avatar) => {
     if (!avatar) return '/avtar.png';
-    if (avatar.startsWith('data:') || avatar.startsWith('http')) return avatar;
-    return `http://localhost:4000${avatar}`;
+    return getSafeMediaUrl(avatar) || '/avtar.png';
 };
 
 const formatDuration = (seconds) => {
@@ -90,11 +91,11 @@ const VideoCall = ({ socket, user, chat, EndCall, signalData, isIncoming, callTy
             } catch (err) {
                 console.error("Failed to get stream:", err);
                 if (err.name === 'NotReadableError' || err.name === 'TrackStartError') {
-                    alert("Camera/Mic is already in use by another app or tab. Please close other instances and try again.");
+                    toast.error("Camera/Mic is already in use by another app or tab. Please close other instances and try again.");
                 } else if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
-                    alert("Please allow camera and microphone access.");
+                    toast.error("Please allow camera and microphone access.");
                 } else {
-                    alert(`Failed to access media devices: ${err.message}`);
+                    toast.error(`Failed to access media devices: ${err.message}`);
                 }
                 handleEndCall();
             }
@@ -102,10 +103,12 @@ const VideoCall = ({ socket, user, chat, EndCall, signalData, isIncoming, callTy
 
         getMedia();
 
+        const handleCameraToggle = ({ enabled }) => {
+            setRemoteVideoEnabled(enabled);
+        };
+
         if (socket) {
-            socket.on("cameraToggle", ({ enabled }) => {
-                setRemoteVideoEnabled(enabled);
-            });
+            socket.on("cameraToggle", handleCameraToggle);
         }
 
         return () => {
@@ -120,7 +123,7 @@ const VideoCall = ({ socket, user, chat, EndCall, signalData, isIncoming, callTy
             }
             if (socket) {
                 socket.off("callAccepted");
-                socket.off("cameraToggle");
+                socket.off("cameraToggle", handleCameraToggle);
             }
         };
     }, [callType]);

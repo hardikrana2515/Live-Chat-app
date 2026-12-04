@@ -6,13 +6,13 @@ import { useState, useContext, useEffect } from "react";
 import chatContext from "../contexts/ChatContext/chatcontext";
 import Message from "./Message";
 import SocketContext from '../contexts/Socket.io.Context/socket.Context.js'
-import API, { getApiBaseUrl, getSafeMediaUrl } from '../contexts/Api.js';
+import API, { getSafeMediaUrl } from '../contexts/Api.js';
 import TypingIndicator from './TypingIndicator';
 import { IoVideocam, IoCall } from "react-icons/io5";
 
 const ChatBox = ({ onStartCall }) => {
     const { user, selectedchat, setSelectedchat, setChatmodal, setSettingmodal, setYesmodal, handleUnblock, setModalType } = useContext(chatContext)
-    const { socket, onlineUsers } = useContext(SocketContext);
+    const { socket, onlineUsers, isConnected, socketInstance } = useContext(SocketContext);
     const [isTyping, setIsTyping] = useState(false);
     const [activeGroupCall, setActiveGroupCall] = useState(null); // { isActive, callType, participantCount }
 
@@ -24,37 +24,37 @@ const ChatBox = ({ onStartCall }) => {
     };
 
     useEffect(() => {
-        if (!socket.current) return;
+        const s = socketInstance || socket?.current;
+        if (!s) return;
 
-        socket.current.on("typing", (room) => {
-            if (selectedchat._id === room) setIsTyping(true);
-        });
-        socket.current.on("stop typing", (room) => {
-            if (selectedchat._id === room) setIsTyping(false);
-        });
-
+        const handleTyping = (room) => {
+            if (selectedchat?._id === room) setIsTyping(true);
+        };
+        const handleStopTyping = (room) => {
+            if (selectedchat?._id === room) setIsTyping(false);
+        };
         const handleGroupCallStatus = (status) => {
             if (status.chatId === selectedchat?._id) {
                 setActiveGroupCall(status);
             }
         };
 
-        socket.current.on("groupCallActiveStatus", handleGroupCallStatus);
+        s.on("typing", handleTyping);
+        s.on("stop typing", handleStopTyping);
+        s.on("groupCallActiveStatus", handleGroupCallStatus);
 
         if (selectedchat?.isGroup) {
-            socket.current.emit("checkGroupCallStatus", selectedchat._id);
+            s.emit("checkGroupCallStatus", selectedchat._id);
         } else {
             setActiveGroupCall(null);
         }
 
         return () => {
-            if (socket.current) {
-                socket.current.off("typing");
-                socket.current.off("stop typing");
-                socket.current.off("groupCallActiveStatus", handleGroupCallStatus);
-            }
-        }
-    }, [selectedchat, socket]);
+            s.off("typing", handleTyping);
+            s.off("stop typing", handleStopTyping);
+            s.off("groupCallActiveStatus", handleGroupCallStatus);
+        };
+    }, [selectedchat, socket, socketInstance, isConnected]);
 
     // NOTE: Call state and socket listeners ("callUser"/"callEnded") live in
     // Chatpage.jsx so incoming calls are received even when no chat is open.
@@ -197,7 +197,8 @@ const ChatBox = ({ onStartCall }) => {
                                     <div
                                         className="flex items-center gap-2 p-4 rounded-md hover:bg-[var(--c-surface)] cursor-pointer text-lg transition-all duration-200"
                                         onClick={() => {
-                                            const otherUserId = getOtherUser(user, selectedchat.members)._id;
+                                            const otherUserId = getOtherUser(user, selectedchat.members)?._id;
+                                            if (!otherUserId) return;
                                             if (user.blockedUsers?.includes(otherUserId)) {
                                                 handleUnblock(otherUserId);
                                             } else {
@@ -209,7 +210,7 @@ const ChatBox = ({ onStartCall }) => {
                                         }}
                                     >
                                         <IoLogOut className="text-xl rotate-180" /> {/* Reusing icon or invoke new one */}
-                                        {user.blockedUsers?.includes(getOtherUser(user, selectedchat.members)._id) ? "Unblock User" : "Block User"}
+                                        {user.blockedUsers?.includes(getOtherUser(user, selectedchat.members)?._id) ? "Unblock User" : "Block User"}
                                     </div>
                                 )}
 
@@ -218,6 +219,7 @@ const ChatBox = ({ onStartCall }) => {
                                     (selectedchat.creator?._id === user._id ? (
                                         <div
                                             onClick={() => {
+                                                setModalType('delete');
                                                 setYesmodal(true);
                                                 document.getElementById('chat-drawer').checked = false;
                                             }}
@@ -229,6 +231,7 @@ const ChatBox = ({ onStartCall }) => {
                                     ) : (
                                         <div
                                             onClick={() => {
+                                                setModalType('leave');
                                                 setYesmodal(true);
                                                 document.getElementById('chat-drawer').checked = false;
                                             }}

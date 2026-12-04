@@ -6,8 +6,12 @@ import QRCode from "qrcode";
  * Derives a consistent 32-byte key for AES-256-GCM from environment variables.
  */
 function getEncryptionKey() {
-  const secretKey = process.env.TWO_FACTOR_ENCRYPTION_KEY || process.env.JWT_SECRET || "default_talkyy_2fa_master_key_fallback";
-  return crypto.scryptSync(secretKey, "salt_talkyy_2fa_vault", 32);
+  const secretKey = process.env.TWO_FACTOR_ENCRYPTION_KEY || process.env.JWT_SECRET;
+  if (!secretKey) {
+    throw new Error("TWO_FACTOR_ENCRYPTION_KEY or JWT_SECRET must be configured");
+  }
+  const salt = process.env.TWO_FACTOR_KEY_SALT || "talkyy_2fa_vault_v1";
+  return crypto.scryptSync(secretKey, salt, 32);
 }
 
 /**

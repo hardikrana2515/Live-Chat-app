@@ -1,6 +1,6 @@
 import MessageContext from '../MessageContext/messageContext.js'
-import { useState, useEffect, useContext } from 'react'
-import API from '../Api.js'
+import { useState, useEffect, useContext, useRef } from 'react'
+import API, { getApiBaseUrl } from '../Api.js'
 import { toast } from 'react-toastify'
 import SocketContext from '../Socket.io.Context/socket.Context.js'
 import userContext from '../UserContext/userContext.js'
@@ -19,8 +19,10 @@ const MessageState = ({ children }) => {
     const [delForEveryone, setDelForEveryone] = useState(false)
     const [editingMsg, setEditingMsg] = useState(null)
     const { socket } = useContext(SocketContext)
+    const activeChatIdRef = useRef(null)
+    const fetchAbortRef = useRef(null)
 
-    const ENDPOINT = "http://localhost:4000/"
+    const ENDPOINT = `${getApiBaseUrl()}/`
 
     // Clear loaded messages whenever the logged-in user changes (logout /
     // account switch) so the next account never sees stale messages (Issue 5.3)
@@ -30,11 +32,14 @@ const MessageState = ({ children }) => {
         setMsg({})
     }, [userId])
 
-    const Send = async (message, media, chatId, poll = null) => {
+    const Send = async (message, media, chatId, poll = null, idempotencyKey = null) => {
 
         const formData = new FormData();
         formData.append("message", message);
         formData.append("chatId", chatId);
+        if (idempotencyKey) {
+            formData.append("idempotencyKey", idempotencyKey);
+        }
         if (media) {
             formData.append("media", media);
         }
@@ -49,10 +54,10 @@ const MessageState = ({ children }) => {
                 },
                 withCredentials: true
             })
-            setMsg(res.data.data)
-            setAllmsg(prev => [...prev, res.data.data]);
-            // console.log(res.data.data)
-            return (res.data.data)
+            const sentMsg = res.data.data;
+            setMsg(sentMsg);
+            setAllmsg(prev => (prev.some(m => m._id === sentMsg?._id) ? prev : [...prev, sentMsg]));
+            return sentMsg;
 
         } catch (e) {
             const errorMessage = e?.response?.data?.message || "Failed to send message"
@@ -61,18 +66,29 @@ const MessageState = ({ children }) => {
     }
 
     const AllMessages = async (chatId) => {
+        activeChatIdRef.current = chatId;
+        if (fetchAbortRef.current) {
+            fetchAbortRef.current.abort();
+        }
+        const controller = new AbortController();
+        fetchAbortRef.current = controller;
 
         try {
             // Resolve the conversation's E2EE key first so messages decrypt
             // as soon as they land in state (Issue 3.2)
             try { await ensureChatKey(chatId); } catch { /* legacy fallback */ }
 
+            if (activeChatIdRef.current !== chatId) return;
+
             const res = await API.post("message/allmessages", { chatId, limit: 50 }, {
                 headers: {
                     "Content-Type": "application/json"
                 },
-                withCredentials: true
+                withCredentials: true,
+                signal: controller.signal
             })
+            if (activeChatIdRef.current !== chatId) return;
+
             const { messages = [], hasMore: more = false } = res.data.data || {};
             setAllmsg(messages)
             setHasMore(more)
@@ -80,6 +96,9 @@ const MessageState = ({ children }) => {
             // otherwise an empty chat renders without its placeholder.
             setMsg(messages.length ? messages[messages.length - 1] : null)
         } catch (e) {
+            if (e?.name === 'AbortError' || e?.name === 'CanceledError' || e?.code === 'ERR_CANCELED') {
+                return;
+            }
             const errorMessage = e?.response?.data?.message || "Failed to fetch messages"
             throw new Error(errorMessage)
         }
@@ -98,6 +117,7 @@ const MessageState = ({ children }) => {
                 },
                 withCredentials: true
             })
+            if (activeChatIdRef.current && activeChatIdRef.current !== chatId) return;
             const { messages = [], hasMore: more = false } = res.data.data || {};
             setHasMore(more);
             setAllmsg(prev => {
@@ -113,7 +133,7 @@ const MessageState = ({ children }) => {
         }
     }
 
-    const DeleteMsg = async (messageId, forEveryone, chatId) => {
+    const DeleteMsg = async (messageId, forEveryone) => {
         try {
             await API.post("message/deleteMessage", { messageId, forEveryone }, {
                 headers: {
@@ -122,15 +142,11 @@ const MessageState = ({ children }) => {
                 withCredentials: true
             })
 
-            // Update local state
+            // Update local state (server broadcasts "message deleted" to other members)
             if (forEveryone) {
                 setAllmsg(prev => prev.map(m => m._id === messageId ? { ...m, isDeleted: true, message: "", media: "", poll: null } : m));
             } else {
                 setAllmsg(prev => prev.filter(m => m._id !== messageId));
-            }
-
-            if (socket.current && chatId) {
-                socket.current.emit("delete message", { messageId, chatId, forEveryone });
             }
             toast.success(forEveryone ? "Message deleted for everyone" : "Message deleted for you");
         } catch (e) {
@@ -190,13 +206,8 @@ const MessageState = ({ children }) => {
                 },
                 withCredentials: true
             })
-            // Update local state
+            // Update local state (server broadcasts "reaction updated" authoritatively)
             setAllmsg(prev => prev.map(m => m._id === messageId ? res.data.data : m));
-
-            // Emit socket event
-            if (socket.current) {
-                socket.current.emit("new reaction", res.data.data);
-            }
 
         } catch (e) {
             const errorMessage = e?.response?.data?.message || "Failed to react"
@@ -213,13 +224,8 @@ const MessageState = ({ children }) => {
                 },
                 withCredentials: true
             })
-            // Update local state
+            // Update local state (server broadcasts "poll update" authoritatively)
             setAllmsg(prev => prev.map(m => m._id === messageId ? res.data.data : m));
-
-            // Emit socket event
-            if (socket.current) {
-                socket.current.emit("poll update", res.data.data);
-            }
             toast.success("Vote recorded");
 
         } catch (e) {
@@ -241,10 +247,6 @@ const MessageState = ({ children }) => {
 
             const updatedMsg = res.data.data;
             setAllmsg(prev => prev.map(m => m._id === messageId ? updatedMsg : m));
-
-            if (socket.current) {
-                socket.current.emit("edit message", updatedMsg);
-            }
             toast.success("Message edited successfully");
             return updatedMsg;
         } catch (e) {

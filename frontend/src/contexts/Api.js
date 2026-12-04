@@ -16,10 +16,18 @@ API.interceptors.request.use((req) => {
 API.interceptors.response.use(
   (response) => response,
   (error) => {
-    // Only redirect on 401 Unauthorized if not on a public page
+    const reqUrl = error?.config?.url || "";
+    const isPasswordConfirmRoute =
+      reqUrl.includes("changePassword") ||
+      reqUrl.includes("2fa/disable") ||
+      reqUrl.includes("2fa/regenerate-backup") ||
+      reqUrl.includes("identity/reset");
+
+    // Only redirect on 401 Unauthorized if not on a public page or password-confirmation action
     if (
       error.response &&
       error.response.status === 401 &&
+      !isPasswordConfirmRoute &&
       window.location.pathname !== "/" &&
       !window.location.pathname.startsWith("/login") &&
       !window.location.pathname.startsWith("/password")

@@ -60,18 +60,23 @@ const AccessChat = AsyncHandler(async (req, res) => {
     return res.status(403).json(new ApiResponse(403, null, "You have blocked this user. Unblock first."));
   }
 
+  const directKey = [String(req.user._id), String(UserId)].sort().join("_");
+
   let isChat = await ChatRoom.findOne({
     isGroup: false,
-    members: { $all: [req.user._id, UserId], $size: 2 },
+    $or: [
+      { directKey },
+      { members: { $all: [req.user._id, UserId], $size: 2 } },
+    ],
   })
-    .populate("members", "-password")
-    .populate("admins", "-password")
-    .populate("creator", "-password")
+    .populate("members", "_id name userName avtar isOnline lastSeen publicKey")
+    .populate("admins", "_id name userName avtar isOnline lastSeen publicKey")
+    .populate("creator", "_id name userName avtar isOnline lastSeen publicKey")
     .populate({
       path: "lastMessage",
       populate: {
         path: "Sender",
-        select: "name avtar email",
+        select: "_id name userName avtar isOnline lastSeen publicKey",
       },
     });
 
@@ -82,12 +87,13 @@ const AccessChat = AsyncHandler(async (req, res) => {
   try {
     const createdChat = await ChatRoom.create({
       isGroup: false,
+      directKey,
       members: [req.user._id, UserId],
       creator: req.user._id,
     });
     const fullChat = await ChatRoom.findById(createdChat._id)
-      .populate("members", "-password")
-      .populate("creator", "-password");
+      .populate("members", "_id name userName avtar isOnline lastSeen publicKey")
+      .populate("creator", "_id name userName avtar isOnline lastSeen publicKey");
 
     const io = req.app.get('io');
     if (io) {
@@ -103,8 +109,8 @@ const AccessChat = AsyncHandler(async (req, res) => {
       isGroup: false,
       members: { $all: [req.user._id, UserId], $size: 2 },
     })
-      .populate("members", "-password")
-      .populate("creator", "-password")
+      .populate("members", "_id name userName avtar isOnline lastSeen publicKey")
+      .populate("creator", "_id name userName avtar isOnline lastSeen publicKey")
       .populate("lastMessage");
 
     if (existingChat) {
@@ -116,11 +122,18 @@ const AccessChat = AsyncHandler(async (req, res) => {
 
 const fetchChat = AsyncHandler(async (req, res) => {
   const chat = await ChatRoom.find({ members: req.user._id })
-    .populate("members", "-password")
-    .populate("lastMessage")
-    .populate("admins", "-password")
-    .populate("creator", "-password")
-    .sort({ updatedAt: -1 });
+    .populate("members", "_id name userName avtar isOnline lastSeen publicKey")
+    .populate({
+      path: "lastMessage",
+      populate: {
+        path: "Sender",
+        select: "_id name userName avtar isOnline lastSeen publicKey",
+      },
+    })
+    .populate("admins", "_id name userName avtar isOnline lastSeen publicKey")
+    .populate("creator", "_id name userName avtar isOnline lastSeen publicKey")
+    .sort({ updatedAt: -1 })
+    .limit(100);
 
   return res.status(200).json(new ApiResponse(200, chat || [], "Chat Booom!!!"));
 });
@@ -186,9 +199,9 @@ const CreateGroup = AsyncHandler(async (req, res) => {
   });
 
   const fullGroup = await ChatRoom.findById(Group._id)
-    .populate("members", "-password")
-    .populate("admins", "-password")
-    .populate("creator", "-password");
+    .populate("members", "_id name userName avtar isOnline lastSeen publicKey")
+    .populate("admins", "_id name userName avtar isOnline lastSeen publicKey")
+    .populate("creator", "_id name userName avtar isOnline lastSeen publicKey");
 
   emitGroupUpdate(req, fullGroup, 'created');
 
@@ -234,9 +247,9 @@ const RenameGroup = AsyncHandler(async (req, res) => {
       new: true,
     }
   )
-    .populate("members", "-password")
-    .populate("admins", "-password")
-    .populate("creator", "-password");
+    .populate("members", "_id name userName avtar isOnline lastSeen publicKey")
+    .populate("admins", "_id name userName avtar isOnline lastSeen publicKey")
+    .populate("creator", "_id name userName avtar isOnline lastSeen publicKey");
 
   if (!AvailChat) {
     //  throw new ApiError(404, " Chat not found");
@@ -271,9 +284,13 @@ const RemovefromGroup = AsyncHandler(async (req, res) => {
               .json(new ApiResponse(400, null, "Cannot perform group actions on a direct chat"));
   }
 
-  if (!Chat.admins.some((id) => id.toString() === req.user._id.toString())) {
+  const isAdminOrCreator =
+    Chat.admins.some((id) => (id?._id || id).toString() === req.user._id.toString()) ||
+    (Chat.creator && (Chat.creator?._id || Chat.creator).toString() === req.user._id.toString());
+
+  if (!isAdminOrCreator) {
     return res.status(403)
-              .json(new ApiResponse(403, null, "Only admins can remove members."));
+              .json(new ApiResponse(403, null, "Only admins or creator can remove members."));
   }
 
   if (req.user._id.toString() === UserId.toString()) {
@@ -302,9 +319,9 @@ const RemovefromGroup = AsyncHandler(async (req, res) => {
   await Chat.save();
 
   const updatedChat = await ChatRoom.findById(chatId)
-    .populate("members", "-password")
-    .populate("admins", "-password")
-    .populate("creator", "-password");
+    .populate("members", "_id name userName avtar isOnline lastSeen publicKey")
+    .populate("admins", "_id name userName avtar isOnline lastSeen publicKey")
+    .populate("creator", "_id name userName avtar isOnline lastSeen publicKey");
 
   emitGroupUpdate(req, updatedChat, 'member removed', {
     extraUserIds: [UserId],
@@ -358,6 +375,9 @@ const addtoGroup = AsyncHandler(async (req, res) => {
 
   const existingMemberStrs = (Chat.members || []).map((m) => (m?._id || m).toString());
   const uniqueCandidates = [...new Set(memberList.map((u) => (u?._id || u).toString()))];
+  if (uniqueCandidates.some((id) => !mongoose.isValidObjectId(id))) {
+    return res.status(400).json(new ApiResponse(400, null, "One or more user IDs are invalid"));
+  }
   const newMembers = uniqueCandidates.filter((uid) => !existingMemberStrs.includes(uid));
 
   if (newMembers.length === 0) {
@@ -380,9 +400,9 @@ const addtoGroup = AsyncHandler(async (req, res) => {
   await Chat.save();
 
   const updatedChat = await ChatRoom.findById(chatId)
-    .populate("members", "-password")
-    .populate("admins", "-password")
-    .populate("creator", "-password");
+    .populate("members", "_id name userName avtar isOnline lastSeen publicKey")
+    .populate("admins", "_id name userName avtar isOnline lastSeen publicKey")
+    .populate("creator", "_id name userName avtar isOnline lastSeen publicKey");
 
   emitGroupUpdate(req, updatedChat, 'members added', {
     payload: { addedUserIds: newMembers.map(toId) },
@@ -448,9 +468,9 @@ const makeAdmin = AsyncHandler(async (req, res) => {
   await Chat.save();
 
   const updatedChat = await ChatRoom.findById(chatId)
-    .populate("members", "-password")
-    .populate("admins", "-password")
-    .populate("creator", "-password");
+    .populate("members", "_id name userName avtar isOnline lastSeen publicKey")
+    .populate("admins", "_id name userName avtar isOnline lastSeen publicKey")
+    .populate("creator", "_id name userName avtar isOnline lastSeen publicKey");
 
   emitGroupUpdate(req, updatedChat, 'roles changed', {
     payload: { changedUserId: toId(UserId), role: 'admin' },
@@ -532,9 +552,9 @@ const RemoveAdmin = AsyncHandler(async (req, res) => {
   await Chat.save();
 
   const updatedChat = await ChatRoom.findById(chatId)
-    .populate("members", "-password")
-    .populate("admins", "-password")
-    .populate("creator", "-password");
+    .populate("members", "_id name userName avtar isOnline lastSeen publicKey")
+    .populate("admins", "_id name userName avtar isOnline lastSeen publicKey")
+    .populate("creator", "_id name userName avtar isOnline lastSeen publicKey");
 
   emitGroupUpdate(req, updatedChat, 'roles changed', {
     payload: { changedUserId: toId(UserId), role: 'member' },
@@ -589,9 +609,9 @@ const LeaveGroup = AsyncHandler(async (req, res) => {
   await Chat.save();
 
   const updatedChat = await ChatRoom.findById(chatId)
-    .populate("members", "-password")
-    .populate("admins", "-password")
-    .populate("creator", "-password");
+    .populate("members", "_id name userName avtar isOnline lastSeen publicKey")
+    .populate("admins", "_id name userName avtar isOnline lastSeen publicKey")
+    .populate("creator", "_id name userName avtar isOnline lastSeen publicKey");
 
   emitGroupUpdate(req, updatedChat, 'member left', {
     extraUserIds: [req.user._id],
@@ -678,9 +698,13 @@ const UploadGroupIcon = AsyncHandler(async (req, res) => {
               .json(new ApiResponse(400, null, "Cannot change groupIcon of a direct chat!"));
   }
 
-  if (!chat.admins.some((id) => id.toString() === req.user._id.toString())) {
+  const isAdminOrCreator =
+    chat.admins.some((id) => (id?._id || id).toString() === req.user._id.toString()) ||
+    (chat.creator && (chat.creator?._id || chat.creator).toString() === req.user._id.toString());
+
+  if (!isAdminOrCreator) {
     return res.status(403)
-              .json(new ApiResponse(403, null, "Only admins can change groupIcon!"));
+              .json(new ApiResponse(403, null, "Only admins or creator can change groupIcon!"));
   }
 
   const cloudinaryUrl = await uploadToCloudinary(req.file.path, 'talkyy/group_icons', 'image');
@@ -689,9 +713,9 @@ const UploadGroupIcon = AsyncHandler(async (req, res) => {
   await chat.save();
 
   const updatedChat = await ChatRoom.findById(chatId)
-    .populate("members", "-password")
-    .populate("admins", "-password")
-    .populate("creator", "-password");
+    .populate("members", "_id name userName avtar isOnline lastSeen publicKey")
+    .populate("admins", "_id name userName avtar isOnline lastSeen publicKey")
+    .populate("creator", "_id name userName avtar isOnline lastSeen publicKey");
 
   emitGroupUpdate(req, updatedChat, 'icon changed');
 
@@ -770,9 +794,9 @@ const UpdateGroupKeys = AsyncHandler(async (req, res) => {
   await chat.save();
 
   const updatedChat = await ChatRoom.findById(chatId)
-    .populate("members", "-password")
-    .populate("admins", "-password")
-    .populate("creator", "-password");
+    .populate("members", "_id name userName avtar isOnline lastSeen publicKey")
+    .populate("admins", "_id name userName avtar isOnline lastSeen publicKey")
+    .populate("creator", "_id name userName avtar isOnline lastSeen publicKey");
 
   emitGroupUpdate(req, updatedChat, 'keys changed');
 

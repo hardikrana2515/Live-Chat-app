@@ -1,6 +1,6 @@
 import { useState, useContext, useEffect } from 'react';
 import userContext from '../contexts/UserContext/userContext';
-import { getApiBaseUrl, getSafeMediaUrl } from '../contexts/Api.js';
+import { getSafeMediaUrl } from '../contexts/Api.js';
 
 const Profile = () => {
   const { GetUser, user, setCard } = useContext(userContext);

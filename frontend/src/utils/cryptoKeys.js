@@ -390,7 +390,7 @@ const makeWrap = async (identity, targetPubB64, cid, targetId, gkB64) => {
  * Used when creating a group and when rotating keys after remove/leave.
  * Returns { groupKeys, chatKey }.
  */
-export const createGroupKeyWraps = async (chatOrId, targets, userId = currentUser) => {
+export const createGroupKeyWraps = async (chatOrId, targets, userId = currentUser, options = {}) => {
   const identity = await ensureIdentityKey(userId);
   if (!identity) throw new Error('No encryption identity available');
   const chat = typeof chatOrId === 'object' ? registerChat(chatOrId) : getRegisteredChat(chatOrId);
@@ -408,9 +408,10 @@ export const createGroupKeyWraps = async (chatOrId, targets, userId = currentUse
     if (!t.publicKey) continue;  // member without published keys: skipped (legacy fallback)
     groupKeys[t._id] = await makeWrap(identity, t.publicKey, cid, t._id, gkB64);
   }
-  // Always keep a copy for myself so I can re-open the chat (and so a failed
-  // "leave" after rotation doesn't lock me out of my own group).
-  groupKeys[uid] = await makeWrap(identity, identity.publicKeyB64, cid, uid, gkB64);
+  // Keep a copy for myself unless explicitly excluded (e.g., when leaving a group).
+  if (!options.excludeSelf) {
+    groupKeys[uid] = await makeWrap(identity, identity.publicKeyB64, cid, uid, gkB64);
+  }
 
   const chatKey = CryptoJS.enc.Base64.parse(gkB64);
   return { groupKeys, chatKey };

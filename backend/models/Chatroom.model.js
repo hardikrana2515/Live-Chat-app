@@ -12,6 +12,10 @@ const chatRoomSchema = mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    directKey: {
+      type: String,
+      default: undefined,
+    },
     members: [
       {
         type: mongoose.Schema.Types.ObjectId,
@@ -47,6 +51,12 @@ const chatRoomSchema = mongoose.Schema(
     timestamps: true,
   }
 );
+
+chatRoomSchema.index(
+  { directKey: 1 },
+  { unique: true, partialFilterExpression: { isGroup: false, directKey: { $type: "string" } } }
+);
+chatRoomSchema.index({ members: 1, updatedAt: -1 });
 
 const ChatRoom = mongoose.model("ChatRoom", chatRoomSchema);
 

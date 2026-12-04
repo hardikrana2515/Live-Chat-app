@@ -61,7 +61,7 @@ const SocketStates = ({ children, ENDPOINT }) => {
             socket.current = s;
             setSocketInstance(s);
 
-            // Keep auth token fresh on reconnect attempts
+            // Keep auth token fresh on reconnect attempts & re-join personal room
             if (s.io) {
                 s.io.on("reconnect_attempt", () => {
                     const freshToken = localStorage.getItem("token") || user?.token;
@@ -69,22 +69,20 @@ const SocketStates = ({ children, ENDPOINT }) => {
                         s.auth = { token: freshToken };
                     }
                 });
+                s.io.on("reconnect", () => {
+                    setIsConnected(true);
+                    const freshToken = localStorage.getItem("token") || user?.token;
+                    if (freshToken) {
+                        s.auth = { token: freshToken };
+                    }
+                    s.emit("setup", userinfo);
+                    console.log("[Socket] Reconnected with authenticated session");
+                });
             }
 
             s.on("connect", () => {
                 setIsConnected(true);
                 s.emit("setup", userinfo);
-            });
-
-            // Re-join personal room after reconnection so events resume
-            s.on("reconnect", () => {
-                setIsConnected(true);
-                const freshToken = localStorage.getItem("token") || user?.token;
-                if (freshToken) {
-                    s.auth = { token: freshToken };
-                }
-                s.emit("setup", userinfo);
-                console.log("[Socket] Reconnected with authenticated session");
             });
 
             s.on("connect_error", (err) => {

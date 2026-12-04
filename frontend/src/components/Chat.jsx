@@ -1,4 +1,4 @@
-import { useContext, useEffect } from 'react'
+import { useContext, useEffect, useRef } from 'react'
 import chatContext from '../contexts/ChatContext/chatcontext'
 import SocketContext from '../contexts/Socket.io.Context/socket.Context'
 import { decryptMessage } from '../utils/EncryptionUtils'
@@ -6,6 +6,7 @@ import { registerChat, clearChatKey, dropChat, updatePeerPublicKey, ensureChatKe
 import { toast } from 'react-toastify'
 import { IoPerson, IoImage, IoVideocam, IoDocumentText, IoMic, IoCall } from 'react-icons/io5'
 import { FiLock } from 'react-icons/fi'
+import { getSafeMediaUrl } from '../contexts/Api.js'
 
 // Helper to detect if a conversation has unread incoming messages for current user
 export const isChatUnread = (c, currentUserId) => {
@@ -25,14 +26,19 @@ export const isChatUnread = (c, currentUserId) => {
 
 const Chat = ({ filter = 'all' }) => {
     const { user, chat, Allchat, setSelectedchat, selectedchat, setChat, healGroupKeys } = useContext(chatContext)
-    const { socket, onlineUsers, isConnected } = useContext(SocketContext)
+    const { socket, onlineUsers, isConnected, socketInstance } = useContext(SocketContext)
+    const chatRef = useRef(chat);
+    const allChatRef = useRef(Allchat);
+    chatRef.current = chat;
+    allChatRef.current = Allchat;
 
     useEffect(() => {
-        Allchat();
+        allChatRef.current();
     }, []);
 
     useEffect(() => {
-        if (!socket?.current) return;
+        const s = socketInstance || socket?.current;
+        if (!s) return;
 
         const handleNewMessage = (newMsg) => {
             const chatId = (newMsg.chat?._id || newMsg.chatId?._id || newMsg.chatId || newMsg.chat)?.toString();
@@ -77,8 +83,11 @@ const Chat = ({ filter = 'all' }) => {
                 });
             }
 
-            // Sync with backend to guarantee unread counts and conversation list stay in sync
-            Allchat();
+            // Only refetch full chat list if this conversation wasn't already loaded
+            const alreadyInList = Array.isArray(chatRef.current) && chatRef.current.some((c) => c._id?.toString() === chatId);
+            if (!alreadyInList) {
+                allChatRef.current();
+            }
         };
 
         const handleConversationCreated = async (newChat) => {
@@ -228,29 +237,27 @@ const handlePeerKeyUpdated = ({ userId: peerUid, publicKey: newPubKey }) => {
     Allchat();
 };
 
-socket.current.on("message received", handleNewMessage);
-socket.current.on("message edited", handleMessageEdited);
-socket.current.on("message deleted", handleMessageDeleted);
-socket.current.on("group updated", handleGroupUpdated);
-socket.current.on("messages read", handleMessagesRead);
-socket.current.on("group key requested", handleGroupKeyRequested);
-socket.current.on("peer key updated", handlePeerKeyUpdated);
-socket.current.on("conversation created", handleConversationCreated);
+s.on("message received", handleNewMessage);
+s.on("message edited", handleMessageEdited);
+s.on("message deleted", handleMessageDeleted);
+s.on("group updated", handleGroupUpdated);
+s.on("messages read", handleMessagesRead);
+s.on("group key requested", handleGroupKeyRequested);
+s.on("peer key updated", handlePeerKeyUpdated);
+s.on("conversation created", handleConversationCreated);
 
 return () => {
     window.removeEventListener('talkyy:request-group-key', handleLocalKeyRequest);
-    if (socket.current) {
-        socket.current.off("message received", handleNewMessage);
-        socket.current.off("message edited", handleMessageEdited);
-        socket.current.off("message deleted", handleMessageDeleted);
-        socket.current.off("group updated", handleGroupUpdated);
-        socket.current.off("messages read", handleMessagesRead);
-        socket.current.off("group key requested", handleGroupKeyRequested);
-        socket.current.off("peer key updated", handlePeerKeyUpdated);
-        socket.current.off("conversation created", handleConversationCreated);
-    }
+    s.off("message received", handleNewMessage);
+    s.off("message edited", handleMessageEdited);
+    s.off("message deleted", handleMessageDeleted);
+    s.off("group updated", handleGroupUpdated);
+    s.off("messages read", handleMessagesRead);
+    s.off("group key requested", handleGroupKeyRequested);
+    s.off("peer key updated", handlePeerKeyUpdated);
+    s.off("conversation created", handleConversationCreated);
 };
-}, [socket, isConnected, setChat, Allchat, setSelectedchat, selectedchat, user, healGroupKeys, chat]);
+}, [socket, socketInstance, isConnected, setChat, Allchat, setSelectedchat, selectedchat, user, healGroupKeys]);
 
 
     const getOtherUser = (loggedInUser, members) => {
@@ -422,14 +429,10 @@ return () => {
                                     <img
                                         src={
                                             c.isGroup
-                                                ? c.groupIcon
-                                                    ? `http://localhost:4000${c.groupIcon}`
-                                                    : "/group.png"
-                                                : otherUser?.avtar?.startsWith("data:image")
-                                                    ? otherUser.avtar
-                                                    : otherUser?.avtar
-                                                        ? `http://localhost:4000${otherUser.avtar}`
-                                                        : "/avtar.png"
+                                                ? (c.groupIcon ? getSafeMediaUrl(c.groupIcon) : "/group.png")
+                                                : (otherUser?.avtar
+                                                    ? getSafeMediaUrl(otherUser.avtar)
+                                                    : "/avtar.png")
                                         }
                                         alt={
                                             c.isGroup

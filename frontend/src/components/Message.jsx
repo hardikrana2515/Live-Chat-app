@@ -15,6 +15,7 @@ import CreatePollModal from './CreatePollModal';
 import CameraModal from './CameraModal';
 import AttachmentMenu from './AttachmentMenu';
 import ShareContactModal from './ShareContactModal';
+import { getSafeMediaUrl } from '../contexts/Api.js';
 
 const Message = ({ onStartCall }) => {
 
@@ -31,6 +32,8 @@ const Message = ({ onStartCall }) => {
     const [showAttachments, setShowAttachments] = useState(false);
     const [showCameraModal, setShowCameraModal] = useState(false);
     const [showContactModal, setShowContactModal] = useState(false);
+    const [isSending, setIsSending] = useState(false);
+    const isSendingRef = useRef(false);
 
     // Refs for file inputs
     const documentInputRef = useRef(null);
@@ -109,7 +112,7 @@ const Message = ({ onStartCall }) => {
                 showDesktopNotification(newMsg.Sender?.name || "New Message", {
                     body: preview,
                     icon: newMsg.Sender?.avtar
-                        ? (newMsg.Sender.avtar.startsWith('data:') ? newMsg.Sender.avtar : `http://localhost:4000${newMsg.Sender.avtar}`)
+                        ? getSafeMediaUrl(newMsg.Sender.avtar)
                         : "/chat.png"
                 });
             }
@@ -304,34 +307,41 @@ const sendMessageRaw = async (msgText, file) => {
     if (!text && !file) {
         return toast.warn("Message cannot be empty");
     }
+    if (isSendingRef.current) return;
+    isSendingRef.current = true;
+    setIsSending(true);
+
     if (socket.current) socket.current.emit("stop typing", selectedchat._id);
 
     if (selectedchat?.isGroup && healGroupKeys) {
         healGroupKeys(selectedchat).catch(() => {});
     }
 
-    let fileToSend = file;
-    if (file) {
-        try {
-            // Encrypt file before uploading (per-conversation key, Issue 3.2)
-            fileToSend = await encryptFile(file, selectedchat);
-        } catch (error) {
-            console.error("Encryption failed", error);
-            return toast.error("Failed to encrypt media");
-        }
-    }
+    const idempotencyKey =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID()
+            : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
-    // Encrypt text with the conversation key (async: derives the chat key
-    // on first use) — falls back to legacy encryption when keys are absent
-    const encryptedMessage = text ? await encryptMessage(text, selectedchat) : "";
     try {
-        const sentMsg = await Send(encryptedMessage, fileToSend, selectedchat._id);
-        if (socket.current) {
-            socket.current.emit("new message", sentMsg);
-            setMessage('');
-            setMedia(null);
-            playSendSound();
+        let fileToSend = file;
+        if (file) {
+            try {
+                // Encrypt file before uploading (per-conversation key, Issue 3.2)
+                fileToSend = await encryptFile(file, selectedchat);
+            } catch (error) {
+                console.error("Encryption failed", error);
+                return toast.error("Failed to encrypt media");
+            }
         }
+
+        // Encrypt text with the conversation key (async: derives the chat key on first use)
+        const encryptedMessage = text ? await encryptMessage(text, selectedchat) : "";
+        const sentMsg = await Send(encryptedMessage, fileToSend, selectedchat._id, null, idempotencyKey);
+
+        setMessage('');
+        setMedia(null);
+        playSendSound();
+
         if (setChat) {
             setChat((prevChats) => {
                 if (!prevChats) return prevChats;
@@ -344,7 +354,10 @@ const sendMessageRaw = async (msgText, file) => {
             });
         }
     } catch (e) {
-        toast.error(e.message);
+        toast.error(e.message || "Failed to send message");
+    } finally {
+        isSendingRef.current = false;
+        setIsSending(false);
     }
 };
 
@@ -543,7 +556,8 @@ return (
                         ) : (
                             <button
                                 type="submit"
-                                className="p-2.5 rounded-xl bg-[var(--c-primary)] hover:bg-[var(--c-primary-hover)] text-[var(--c-text)] shadow-md  transition duration-150 transform active:scale-95 flex items-center justify-center"
+                                disabled={isSending}
+                                className="p-2.5 rounded-xl bg-[var(--c-primary)] hover:bg-[var(--c-primary-hover)] text-[var(--c-text)] shadow-md  transition duration-150 transform active:scale-95 flex items-center justify-center disabled:opacity-50 disabled:cursor-not-allowed"
                                 title="Send Message"
                             >
                                 <IoSend className="text-lg" />

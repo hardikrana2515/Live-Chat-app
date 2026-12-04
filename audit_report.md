@@ -255,3 +255,18 @@ For every remediation phase:
    - Harden WebRTC call authorization & `GroupCall` stream-ready queuing.
    - Fix hardcoded `localhost:4000` URLs, null crashes, `Yesmodal` `modalType`, `GroupSetting` rename input, logout cleanup, and accessibility.
    - **QA Gate:** Add component & Playwright E2E tests for `Yesmodal`, `GroupSetting`, logout state reset, and 0 ESLint errors/warnings.
+
+---
+
+## 7. Remediation & Final QA Verification Summary
+
+All 6 remediation phases have been implemented and verified against ESLint, Vitest, Vite production build, and Playwright E2E checks:
+
+| Phase | Scope | Status | Verification Suite |
+| :--- | :--- | :--- | :--- |
+| **Phase 1** | 2FA token scope & `tokenVersion`, Cloudinary secrets, CORS, `rateLimiter`, `1mb` body limit, `/media/:filename` fail-closed, `forgotPassword` NoSQLi | **Resolved** | [phase1.security.test.js](file:///d:/React%20practice/Live%20Chat%20app/backend/tests/phase1.security.test.js) (10/10) |
+| **Phase 2** | `select: false` on sensitive fields, public user field allowlists, 2FA setup/disable hardening, `blockedUsers` enforcement, `/password/forgot` route & `ProtectedRoute` | **Resolved** | [phase2.account.test.js](file:///d:/React%20practice/Live%20Chat%20app/backend/tests/phase2.account.test.js) (6/6), [phase1.frontend.test.jsx](file:///d:/React%20practice/Live%20Chat%20app/frontend/src/tests/phase1.frontend.test.jsx) (3/3), [smoke.spec.js](file:///d:/React%20practice/Live%20Chat%20app/frontend/e2e/smoke.spec.js) (3/3) |
+| **Phase 3** | Unique partial indexes (`idempotencyKey`, `directKey`), atomic poll/reaction/edit/delete handlers, server-authoritative Socket.IO emits, frontend `isSending` lock, `Send` dedup & `AbortController` | **Resolved** | [phase3.idempotency.test.js](file:///d:/React%20practice/Live%20Chat%20app/backend/tests/phase3.idempotency.test.js) (4/4), [phase3.chatflow.test.jsx](file:///d:/React%20practice/Live%20Chat%20app/frontend/src/tests/phase3.chatflow.test.jsx) (2/2) |
+| **Phase 4** | Safe recovery key re-wrap (`performInitialSetup`), strict 3-part `E2:` HMAC verification, `updateIdentityVault` bounds & `expectedVersion`, group leave forward secrecy | **Resolved** | [phase4.vault.test.js](file:///d:/React%20practice/Live%20Chat%20app/backend/tests/phase4.vault.test.js) (1/1), [phase4.e2ee.test.jsx](file:///d:/React%20practice/Live%20Chat%20app/frontend/src/tests/phase4.e2ee.test.jsx) (2/2) |
+| **Phase 5** | Socket.IO v4 `s.io.on("reconnect")`, `ChatBox` handler cleanup & `modalType`, group call DB identity/participant checks, `getSafeMediaUrl`, `GroupSetting` input, `toast.error` alerts, `ErrorBoundary` dev-only errors | **Resolved** | [phase5.ui.test.jsx](file:///d:/React%20practice/Live%20Chat%20app/frontend/src/tests/phase5.ui.test.jsx) (2/2) |
+| **Phase 6** | `RemovefromGroup`/`UploadGroupIcon` creator parity, `addtoGroup` ObjectId validation, `fetchChat` bounds, `activeDirectCalls` 1:1 call tracking, `Api.js` 401 exemptions, `SignUp` password/gender parity, `URL.revokeObjectURL`, `Chat.jsx` listener optimization | **Resolved** | [phase6.hardening.test.js](file:///d:/React%20practice/Live%20Chat%20app/backend/tests/phase6.hardening.test.js) (2/2) |

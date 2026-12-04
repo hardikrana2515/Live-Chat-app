@@ -1,4 +1,4 @@
-import React, { useContext, useState, useRef } from 'react'
+import React, { useContext, useState, useRef, useEffect } from 'react'
 import { IoCall, IoCloseSharp, IoSearchOutline } from "react-icons/io5"
 import { IoMdAdd } from "react-icons/io"
 import { FiUserMinus, FiShield, FiCamera, FiCheck } from "react-icons/fi"
@@ -30,8 +30,12 @@ const GroupSetting = () => {
     const [imgPreview, setImgPreview] = useState(null)
     const [iconUpdating, setIconUpdating] = useState(false)
 
-    const [newName, setNewname] = useState("")
+    const [newName, setNewname] = useState(() => selectedchat?.chatname || "")
     const [nameUpdating, setNameUpdating] = useState(false)
+
+    useEffect(() => {
+        setNewname(selectedchat?.chatname || "")
+    }, [selectedchat?._id, selectedchat?.chatname])
 
     const [searchTerm, setSearchTerm] = useState("")
     const [actionLoading, setActionLoading] = useState(null) // memberId currently being processed
@@ -312,7 +316,7 @@ const GroupSetting = () => {
                                         <form onSubmit={handleName} className="flex items-center gap-2">
                                             <input
                                                 type="text"
-                                                value={newName !== "" ? newName : selectedchat.chatname}
+                                                value={newName}
                                                 onChange={(e) => setNewname(e.target.value)}
                                                 placeholder={selectedchat.chatname}
                                                 className="flex-1 px-3 py-1.5 text-sm rounded-lg bg-[var(--c-canvas)] text-[var(--c-text)] border border-[var(--c-line)] focus:outline-none focus:border-[var(--c-primary)] transition"

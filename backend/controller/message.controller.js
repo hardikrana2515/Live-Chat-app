@@ -1,11 +1,25 @@
 import mongoose from "mongoose";
+import fs from "fs";
+import path from "path";
 import Message from "../models/Message.model.js";
 import ChatRoom from "../models/Chatroom.model.js";
 import User from "../models/user.model.js";
 import { AsyncHandler } from "../utils/asynchandler.js";
-import { ApiError } from "../utils/Apierror.js";
 import { ApiResponse } from "../utils/Apiresponse.js";
 import { uploadToCloudinary } from "../utils/cloudinary.js";
+
+const SAFE_USER_FIELDS = "_id name userName avtar isOnline lastSeen publicKey";
+
+const emitToChatMembers = (io, chatOrMembers, event, payload, excludeUserId = null) => {
+  if (!io) return;
+  const members = Array.isArray(chatOrMembers) ? chatOrMembers : chatOrMembers?.members || [];
+  const excludeStr = excludeUserId ? String(excludeUserId) : null;
+  for (const m of members) {
+    const memberId = String(m?._id ?? m ?? "");
+    if (!memberId || (excludeStr && memberId === excludeStr)) continue;
+    io.to(memberId).emit(event, payload);
+  }
+};
 
 const sendMessage = AsyncHandler(async (req, res) => {
   const { message, chatId } = req.body;
@@ -27,10 +41,10 @@ const sendMessage = AsyncHandler(async (req, res) => {
       Sender: userId,
       chatId,
     })
-      .populate("Sender", "-password")
+      .populate("Sender", "_id name userName avtar isOnline lastSeen publicKey")
       .populate({
         path: "chatId",
-        populate: { path: "members", select: "-password" },
+        populate: { path: "members", select: "_id name userName avtar isOnline lastSeen publicKey" },
       });
     if (existingMessage) {
       let populated = existingMessage.toObject();
@@ -124,30 +138,53 @@ const sendMessage = AsyncHandler(async (req, res) => {
     mediaUrl = cloudinaryUrl || `/media/${req.file.filename}`;
   }
 
-  const newMessage = await Message.create({
-    Sender: userId,
-    chatId: chatId,
-    message: message || "",
-    media: mediaUrl,
-    idempotencyKey: idempotencyKey || undefined,
-    poll: hasValidPoll ? pollData : undefined,
-  });
+  let newMessage;
+  try {
+    newMessage = await Message.create({
+      Sender: userId,
+      chatId: chatId,
+      message: message || "",
+      media: mediaUrl,
+      idempotencyKey: idempotencyKey || undefined,
+      poll: hasValidPoll ? pollData : undefined,
+    });
+  } catch (err) {
+    if (err?.code === 11000 && idempotencyKey) {
+      const existingMessage = await Message.findOne({
+        idempotencyKey,
+        Sender: userId,
+        chatId,
+      })
+        .populate("Sender", SAFE_USER_FIELDS)
+        .populate({
+          path: "chatId",
+          populate: { path: "members", select: SAFE_USER_FIELDS },
+        });
+      if (existingMessage) {
+        let populated = existingMessage.toObject();
+        populated.chat = populated.chatId;
+        return res.status(200).json(new ApiResponse(200, populated, "Message sent successfully"));
+      }
+    }
+    throw err;
+  }
 
-  Chat.lastMessage = newMessage._id;
-  await Chat.save();
+  await ChatRoom.findByIdAndUpdate(chatId, { $set: { lastMessage: newMessage._id } });
 
   let populatedMessage = await Message.findById(newMessage._id)
-    .populate("Sender", "-password")
+    .populate("Sender", SAFE_USER_FIELDS)
     .populate({
       path: "chatId",
       populate: {
         path: "members",
-        select: "-password",
+        select: SAFE_USER_FIELDS,
       },
     });
 
   populatedMessage = populatedMessage.toObject();
   populatedMessage.chat = populatedMessage.chatId;
+
+  emitToChatMembers(req.app.get("io"), Chat.members, "message received", populatedMessage, userId);
 
   return res
     .status(200)
@@ -189,13 +226,13 @@ const allMessages = AsyncHandler(async (req, res) => {
   const rows = await Message.find(query)
     .sort({ _id: -1 })
     .limit(pageSize + 1)
-    .populate("Sender", "-password")
+    .populate("Sender", "_id name userName avtar isOnline lastSeen publicKey")
     .populate("reactions.user", "name avtar")
     .populate({
       path: "chatId",
       populate: {
         path: "members",
-        select: "-password",
+        select: "_id name userName avtar isOnline lastSeen publicKey",
       },
     });
 
@@ -261,6 +298,13 @@ const deleteMessage = AsyncHandler(async (req, res) => {
           )
         );
     }
+    if (message.media && typeof message.media === "string" && message.media.includes("/media/")) {
+      const mediaFilename = path.basename(message.media.split("?")[0]);
+      if (mediaFilename && !mediaFilename.includes("..")) {
+        const localMediaPath = path.join(process.cwd(), "public", "media", mediaFilename);
+        fs.promises.unlink(localMediaPath).catch(() => {});
+      }
+    }
     message.isDeleted = true;
     message.message = "";
     message.media = "";
@@ -275,23 +319,27 @@ const deleteMessage = AsyncHandler(async (req, res) => {
         chatId: message.chatId,
         isDeleted: false,
         _id: { $ne: message._id },
-      }).sort({ createdAt: -1 });
-      chat.lastMessage = prevMessage ? prevMessage._id : null;
-      await chat.save();
+      }).sort({ _id: -1 });
+      await ChatRoom.findByIdAndUpdate(message.chatId, {
+        $set: { lastMessage: prevMessage ? prevMessage._id : null },
+      });
     }
+
+    emitToChatMembers(req.app.get("io"), chat.members, "message deleted", {
+      messageId,
+      chatId: message.chatId,
+      forEveryone: true,
+    });
 
     return res
       .status(200)
       .json(new ApiResponse(200, { messageId, isDeleted: true }, "Message deleted for everyone successfully"));
   }
 
-  if (!Array.isArray(message.deletedFor)) {
-    message.deletedFor = [];
-  }
-  if (!message.deletedFor.some((id) => String(id) === String(userId))) {
-    message.deletedFor.push(userId);
-    await message.save();
-  }
+  await Message.updateOne(
+    { _id: messageId },
+    { $addToSet: { deletedFor: userId } }
+  );
 
   return res
     .status(200)
@@ -323,9 +371,22 @@ const markAsRead = AsyncHandler(async (req, res) => {
     }
 
     await Message.updateMany(
-      { _id: { $in: authorizedMessageIds }, readBy: { $ne: userId } },
+      { _id: { $in: authorizedMessageIds }, Sender: { $ne: userId }, readBy: { $ne: userId } },
       { $addToSet: { readBy: userId }, $set: { status: "read" } }
     );
+    const io = req.app.get("io");
+    if (io) {
+      for (const cid of authorizedChatIds) {
+        const chatDoc = await ChatRoom.findById(cid).select("members");
+        if (chatDoc) {
+          emitToChatMembers(io, chatDoc.members, "messages read", {
+            chatId: cid,
+            messageIds: authorizedMessageIds,
+            readerId: String(userId),
+          });
+        }
+      }
+    }
     return res
       .status(200)
       .json(new ApiResponse(200, { messageIds: authorizedMessageIds, readerId: userId }, "Messages marked as read"));
@@ -412,26 +473,28 @@ const reactToMessage = AsyncHandler(async (req, res) => {
       );
     }
   } else {
-    // Add new reaction
+    // Add new reaction only if user does not already have one (prevents concurrent duplicate push)
     await Message.updateOne(
-      { _id: messageId },
+      { _id: messageId, "reactions.user": { $ne: userId } },
       { $push: { reactions: { user: userId, emoji } } }
     );
   }
 
   let populatedMessage = await Message.findById(messageId)
-    .populate("Sender", "name avtar email")
+    .populate("Sender", SAFE_USER_FIELDS)
     .populate("reactions.user", "name avtar")
     .populate({
       path: "chatId",
       populate: {
         path: "members",
-        select: "name avtar email",
+        select: SAFE_USER_FIELDS,
       },
     });
 
   populatedMessage = populatedMessage.toObject();
   populatedMessage.chat = populatedMessage.chatId;
+
+  emitToChatMembers(req.app.get("io"), chatDoc.members, "reaction updated", populatedMessage);
 
   return res.status(200).json(new ApiResponse(200, populatedMessage, "Reaction updated"));
 });
@@ -453,7 +516,7 @@ const votePoll = AsyncHandler(async (req, res) => {
     return res.status(400).json(new ApiResponse(400, null, "Cannot vote on a deleted poll"));
   }
 
-  if (typeof optionIndex !== "number" || optionIndex < 0 || optionIndex >= message.poll.options.length) {
+  if (!Number.isInteger(optionIndex) || optionIndex < 0 || optionIndex >= message.poll.options.length) {
     return res.status(400).json(new ApiResponse(400, null, "Invalid poll option"));
   }
 
@@ -481,19 +544,21 @@ const votePoll = AsyncHandler(async (req, res) => {
   }
 
   let populatedMessage = await Message.findById(messageId)
-    .populate("Sender", "name avtar email")
+    .populate("Sender", SAFE_USER_FIELDS)
     .populate("reactions.user", "name avtar")
     .populate("poll.options.votes", "name avtar")
     .populate({
       path: "chatId",
       populate: {
         path: "members",
-        select: "name avtar email",
+        select: SAFE_USER_FIELDS,
       },
     });
 
   populatedMessage = populatedMessage.toObject();
   populatedMessage.chat = populatedMessage.chatId;
+
+  emitToChatMembers(req.app.get("io"), chatDoc.members, "poll update", populatedMessage);
 
   return res.status(200).json(new ApiResponse(200, populatedMessage, "Vote registered"));
 });
@@ -506,8 +571,8 @@ const editMessage = AsyncHandler(async (req, res) => {
     return res.status(400).json(new ApiResponse(400, null, "Valid messageId is required"));
   }
 
-  if (typeof newText !== "string" || newText.trim().length === 0) {
-    return res.status(400).json(new ApiResponse(400, null, "Valid new message text is required"));
+  if (typeof newText !== "string" || newText.trim().length === 0 || newText.length > 20000) {
+    return res.status(400).json(new ApiResponse(400, null, "Valid new message text (1-20000 chars) is required"));
   }
 
   const existingMessage = await Message.findById(messageId);
@@ -542,24 +607,30 @@ const editMessage = AsyncHandler(async (req, res) => {
     return res.status(403).json(new ApiResponse(403, null, "Messages can only be edited within 1 hour."));
   }
 
-  existingMessage.message = newText;
-  existingMessage.isEdited = true;
-  existingMessage.editedAt = new Date();
-  await existingMessage.save();
+  const updated = await Message.findOneAndUpdate(
+    { _id: messageId, isDeleted: false },
+    { $set: { message: newText, isEdited: true, editedAt: new Date() } },
+    { new: true }
+  );
+  if (!updated) {
+    return res.status(400).json(new ApiResponse(400, null, "Cannot edit a deleted message"));
+  }
 
   let populatedMessage = await Message.findById(messageId)
-    .populate("Sender", "name avtar email")
+    .populate("Sender", SAFE_USER_FIELDS)
     .populate("reactions.user", "name avtar")
     .populate({
       path: "chatId",
       populate: {
         path: "members",
-        select: "name avtar email _id",
+        select: SAFE_USER_FIELDS,
       },
     });
 
   populatedMessage = populatedMessage.toObject();
   populatedMessage.chat = populatedMessage.chatId;
+
+  emitToChatMembers(req.app.get("io"), chatDoc.members, "message edited", populatedMessage);
 
   return res.status(200).json(new ApiResponse(200, populatedMessage, "Message edited successfully"));
 });

@@ -2,7 +2,7 @@ import React, { useContext } from 'react';
 import { IoCall, IoCloseSharp, IoMail } from "react-icons/io5";
 import { LuCrown } from "react-icons/lu";
 import chatContext from '../contexts/ChatContext/chatcontext';
-import { getApiBaseUrl, getSafeMediaUrl } from '../contexts/Api.js';
+import { getSafeMediaUrl } from '../contexts/Api.js';
 
 const Groupinfo = () => {
     const { setChatmodal, selectedchat, user } = useContext(chatContext);

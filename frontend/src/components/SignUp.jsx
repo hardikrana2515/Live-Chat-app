@@ -31,9 +31,9 @@ const SignUp = () => {
             return;
         }
 
-        // Mirrors the backend rule (min 8 characters) for instant feedback
-        if (credentials.password.length < 8) {
-            setError('Password must be at least 8 characters long');
+        // Mirrors the backend rule (min 8 chars, uppercase, lowercase, digit)
+        if (credentials.password.length < 8 || !/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/.test(credentials.password)) {
+            setError('Password must be at least 8 characters and include uppercase, lowercase, and a number');
             return;
         }
 
@@ -147,7 +147,7 @@ const SignUp = () => {
             {/* Gender Selection */}
             <div className="flex flex-col gap-1">
                 <label className="text-xs font-semibold text-[var(--c-primary-ink)]">Gender</label>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-3 gap-2.5">
                     <label
                         className={`flex items-center justify-center gap-2 py-2 px-3 rounded-xl border cursor-pointer transition-all ${
                             credentials.gender === 'male'
@@ -182,6 +182,24 @@ const SignUp = () => {
                             className="sr-only"
                         />
                         <span className="text-xs">Female</span>
+                    </label>
+
+                    <label
+                        className={`flex items-center justify-center gap-2 py-2 px-3 rounded-xl border cursor-pointer transition-all ${
+                            credentials.gender === 'other'
+                                ? 'bg-[var(--c-soft-blue-surface)] border-[#2858E8] text-[#2858E8] font-semibold shadow-2xs'
+                                : 'bg-[#FAFAF7] border-[var(--c-divider)] text-[var(--c-secondary-ink)] hover:text-[var(--c-primary-ink)] hover:bg-white'
+                        }`}
+                    >
+                        <input
+                            type="radio"
+                            name="gender"
+                            value="other"
+                            checked={credentials.gender === 'other'}
+                            onChange={handleChange}
+                            className="sr-only"
+                        />
+                        <span className="text-xs">Other</span>
                     </label>
                 </div>
             </div>

@@ -102,7 +102,7 @@ const userLogin = AsyncHandler(async (req, res) => {
   // Intercept if Two-Factor Authentication is enabled
   if (user.twoFactor?.enabled) {
     const twoFactorToken = jwt.sign(
-      { _id: user._id, action: "2fa_verify" },
+      { _id: user._id, action: "2fa_verify", tokenType: "2fa" },
       process.env.JWT_SECRET,
       { expiresIn: "5m" }
     );
@@ -220,7 +220,7 @@ const uploadImage = AsyncHandler(async (req, res) => {
     req.user._id,
     { avtar: imageUrl },
     { new: true }
-  );
+  ).select("-password -resetPasswordToken -resetPasswordExpire -twoFactor.backupCodes -twoFactor.lastUsedTimeStep -identity.vault");
   if (!user) {
     // throw new ApiError(404, "User not found");
     return res.status(404)
@@ -329,10 +329,12 @@ const Alluser = AsyncHandler(async (req, res) => {
     }
     : {};
 
-  // Limit search to 50 results (Audit H5) and select only public contact fields (Audit H2)
+  const myBlockedIds = new Set((req.user.blockedUsers || []).map((b) => (b._id || b).toString()));
+
+  // Limit search to 50 results (Audit H5) and select only public contact fields + blockedUsers for filtering
   const users = await User.find(keywords)
     .find({ _id: { $ne: req.user._id } })
-    .select("_id name userName avtar isOnline lastSeen publicKey bio gender")
+    .select("_id name userName avtar isOnline lastSeen publicKey bio gender blockedUsers friends friendRequests")
     .limit(50);
 
   // Query existing 1-on-1 chats for the logged in user
@@ -358,7 +360,14 @@ const Alluser = AsyncHandler(async (req, res) => {
 
   const myIdStr = req.user._id.toString();
 
-  const usersWithStatus = users.map((u) => {
+  const visibleUsers = users.filter((u) => {
+    const uIdStr = u._id.toString();
+    if (myBlockedIds.has(uIdStr)) return false;
+    if ((u.blockedUsers || []).some((b) => (b._id || b).toString() === myIdStr)) return false;
+    return true;
+  });
+
+  const usersWithStatus = visibleUsers.map((u) => {
     const uIdStr = u._id.toString();
     const isAlreadyFriend =
       connectedUserIds.has(uIdStr) ||
@@ -378,7 +387,8 @@ const Alluser = AsyncHandler(async (req, res) => {
     ) {
       status = "received";
     }
-    return { ...u.toObject(), connectionStatus: status };
+    const { blockedUsers: _b, friends: _f, friendRequests: _fr, ...publicUser } = u.toObject();
+    return { ...publicUser, connectionStatus: status };
   });
 
   res
@@ -389,7 +399,7 @@ const Alluser = AsyncHandler(async (req, res) => {
 import sendEmail from "../utils/sendEmail.js";
 import crypto from 'crypto';
 
-const forgotPassword = AsyncHandler(async (req, res, next) => {
+const forgotPassword = AsyncHandler(async (req, res) => {
   const user = await User.findOne({ email: req.body.email });
 
   if (!user) {
@@ -458,18 +468,18 @@ const forgotPassword = AsyncHandler(async (req, res, next) => {
       html,
     });
 
-    res.status(200).json(new ApiResponse(200, {}, `Password reset instructions sent to ${user.email}`));
-  } catch (error) {
+    res.status(200).json(new ApiResponse(200, {}, "If an account with that email exists, password reset instructions have been sent."));
+  } catch {
     user.resetPasswordToken = undefined;
     user.resetPasswordExpire = undefined;
 
     await user.save({ validateBeforeSave: false });
 
-    return res.status(500).json(new ApiResponse(500, null, error.message));
+    return res.status(500).json(new ApiResponse(500, null, "Failed to send password reset email. Please try again later."));
   }
 });
 
-const resetPassword = AsyncHandler(async (req, res, next) => {
+const resetPassword = AsyncHandler(async (req, res) => {
   // creating token hash
   const resetPasswordToken = crypto
     .createHash("sha256")
@@ -524,6 +534,13 @@ const sendRequest = AsyncHandler(async (req, res) => {
   }
 
   const myIdStr = req.user._id.toString();
+
+  // Enforce blockedUsers in both directions
+  const isBlockedByTarget = (targetUser.blockedUsers || []).some((b) => (b._id || b).toString() === myIdStr);
+  const hasBlockedTarget = (req.user.blockedUsers || []).some((b) => (b._id || b).toString() === targetUser._id.toString());
+  if (isBlockedByTarget || hasBlockedTarget) {
+    throw new ApiError(403, "Cannot send friend request to this user");
+  }
 
   // Check if already friends
   const alreadyFriends =
@@ -641,14 +658,14 @@ const acceptRequest = AsyncHandler(async (req, res) => {
         creator: user._id,
       });
       chatDoc = await ChatRoom.findById(createdChat._id)
-        .populate("members", "-password")
-        .populate("admins", "-password")
-        .populate("creator", "-password");
+        .populate("members", "_id name userName avtar isOnline lastSeen publicKey")
+        .populate("admins", "_id name userName avtar isOnline lastSeen publicKey")
+        .populate("creator", "_id name userName avtar isOnline lastSeen publicKey");
     } else {
       chatDoc = await ChatRoom.findById(existingChat._id)
-        .populate("members", "-password")
-        .populate("admins", "-password")
-        .populate("creator", "-password")
+        .populate("members", "_id name userName avtar isOnline lastSeen publicKey")
+        .populate("admins", "_id name userName avtar isOnline lastSeen publicKey")
+        .populate("creator", "_id name userName avtar isOnline lastSeen publicKey")
         .populate("lastMessage");
     }
   }
@@ -737,7 +754,9 @@ const getFriends = AsyncHandler(async (req, res) => {
 
 // Identity Vault endpoints for End-to-End Encryption key recovery
 const getIdentityVault = AsyncHandler(async (req, res) => {
-  const user = await User.findById(req.user._id).select("identity publicKey");
+  const user = await User.findById(req.user._id).select(
+    "identity publicKey +identity.vault.salt +identity.vault.nonce +identity.vault.ciphertext +identity.vault.aad"
+  );
   if (!user) {
     throw new ApiError(404, "User not found");
   }
@@ -795,7 +814,7 @@ const registerIdentityVault = AsyncHandler(async (req, res) => {
     return res.status(400).json(new ApiResponse(400, null, "KDF iterations out of allowed bounds (10,000 - 500,000)"));
   }
 
-  const user = await User.findById(req.user._id);
+  const user = await User.findById(req.user._id).select("+identity.vault.ciphertext");
   if (!user) {
     throw new ApiError(404, "User not found");
   }
@@ -860,16 +879,43 @@ const registerIdentityVault = AsyncHandler(async (req, res) => {
 const updateIdentityVault = AsyncHandler(async (req, res) => {
   const { expectedVersion, vault } = req.body;
 
-  if (!vault || typeof vault !== "object" || !vault.ciphertext || !vault.nonce || !vault.salt) {
+  if (typeof expectedVersion !== "number") {
+    return res.status(400).json(new ApiResponse(400, null, "Numeric expectedVersion is required for optimistic locking"));
+  }
+
+  if (!vault || typeof vault !== "object") {
     return res.status(400).json(new ApiResponse(400, null, "Valid vault envelope is required"));
   }
 
-  const user = await User.findById(req.user._id);
+  const { ciphertext, nonce, salt, aad, kdf, cipher, kdfIterations, formatVersion } = vault;
+
+  if (!ciphertext || typeof ciphertext !== "string" || ciphertext.length > 8192) {
+    return res.status(400).json(new ApiResponse(400, null, "Invalid ciphertext envelope"));
+  }
+  if (!nonce || typeof nonce !== "string" || nonce.length > 100) {
+    return res.status(400).json(new ApiResponse(400, null, "Invalid nonce"));
+  }
+  if (!salt || typeof salt !== "string" || salt.length > 200) {
+    return res.status(400).json(new ApiResponse(400, null, "Invalid salt"));
+  }
+  if (kdf && kdf !== "PBKDF2-HMAC-SHA256") {
+    return res.status(400).json(new ApiResponse(400, null, "Unsupported KDF"));
+  }
+  if (cipher && cipher !== "AES-256-GCM") {
+    return res.status(400).json(new ApiResponse(400, null, "Unsupported cipher"));
+  }
+  if (kdfIterations !== undefined && (typeof kdfIterations !== "number" || kdfIterations < 10000 || kdfIterations > 500000)) {
+    return res.status(400).json(new ApiResponse(400, null, "KDF iterations out of allowed bounds (10,000 - 500,000)"));
+  }
+
+  const user = await User.findById(req.user._id).select(
+    "+identity.vault.salt +identity.vault.nonce +identity.vault.ciphertext +identity.vault.aad"
+  );
   if (!user) {
     throw new ApiError(404, "User not found");
   }
 
-  if (typeof expectedVersion === "number" && user.identity?.version !== expectedVersion) {
+  if (user.identity?.version !== expectedVersion) {
     return res.status(409).json(
       new ApiResponse(
         409,
@@ -880,14 +926,14 @@ const updateIdentityVault = AsyncHandler(async (req, res) => {
   }
 
   user.identity.vault = {
-    formatVersion: vault.formatVersion || 1,
-    cipher: vault.cipher || "AES-256-GCM",
-    kdf: vault.kdf || "PBKDF2-HMAC-SHA256",
-    kdfIterations: vault.kdfIterations || 100000,
-    salt: vault.salt,
-    nonce: vault.nonce,
-    ciphertext: vault.ciphertext,
-    aad: vault.aad || "",
+    formatVersion: formatVersion || 1,
+    cipher: cipher || "AES-256-GCM",
+    kdf: kdf || "PBKDF2-HMAC-SHA256",
+    kdfIterations: kdfIterations || 100000,
+    salt,
+    nonce,
+    ciphertext,
+    aad: aad || "",
     updatedAt: new Date(),
   };
   user.identity.version = (user.identity?.version || 1) + 1;
@@ -1011,7 +1057,7 @@ const setPublicKey = AsyncHandler(async (req, res) => {
  * GET 2FA Status
  */
 const getTwoFactorStatus = AsyncHandler(async (req, res) => {
-  const user = await User.findById(req.user._id).select("twoFactor.enabled twoFactor.backupCodes");
+  const user = await User.findById(req.user._id).select("twoFactor.enabled +twoFactor.backupCodes");
   if (!user) {
     throw new ApiError(404, "User not found");
   }
@@ -1035,6 +1081,9 @@ const setupTwoFactor = AsyncHandler(async (req, res) => {
   const user = await User.findById(req.user._id);
   if (!user) {
     throw new ApiError(404, "User not found");
+  }
+  if (user.twoFactor?.enabled) {
+    return res.status(400).json(new ApiResponse(400, null, "Two-factor authentication is already enabled. Disable it first to reconfigure."));
   }
 
   const secret = generateTwoFactorSecret();
@@ -1071,6 +1120,9 @@ const confirmTwoFactor = AsyncHandler(async (req, res) => {
   const user = await User.findById(req.user._id).select("+twoFactor.tempSecret");
   if (!user) {
     throw new ApiError(404, "User not found");
+  }
+  if (user.twoFactor?.enabled) {
+    return res.status(400).json(new ApiResponse(400, null, "Two-factor authentication is already enabled."));
   }
 
   if (!user.twoFactor?.tempSecret) {
@@ -1119,11 +1171,11 @@ const confirmTwoFactor = AsyncHandler(async (req, res) => {
  */
 const disableTwoFactor = AsyncHandler(async (req, res) => {
   const { password, code } = req.body;
-  if (!password && !code) {
-    return res.status(400).json(new ApiResponse(400, null, "Please provide your current password to disable 2FA."));
+  if (!password || !code) {
+    return res.status(400).json(new ApiResponse(400, null, "Both current password and a valid 2FA verification code are required to disable 2FA."));
   }
 
-  const user = await User.findById(req.user._id).select("+password +twoFactor.secret");
+  const user = await User.findById(req.user._id).select("+password +twoFactor.secret +twoFactor.backupCodes +twoFactor.lastUsedTimeStep");
   if (!user) {
     throw new ApiError(404, "User not found");
   }
@@ -1132,18 +1184,27 @@ const disableTwoFactor = AsyncHandler(async (req, res) => {
     return res.status(400).json(new ApiResponse(400, null, "Two-factor authentication is already disabled."));
   }
 
-  let authorized = false;
-  if (password) {
-    authorized = await user.comparePassword(password);
-  } else if (code) {
-    const plainSecret = decryptSecret(user.twoFactor.secret);
-    if (plainSecret) {
-      const check = verifyTwoFactorToken(code, plainSecret);
-      authorized = check.valid;
-    }
+  const passwordValid = await user.comparePassword(password);
+  if (!passwordValid) {
+    return res.status(401).json(new ApiResponse(401, null, "Invalid password or verification code. Could not disable 2FA."));
   }
 
-  if (!authorized) {
+  let codeValid = false;
+  const cleanCode = code.toString().trim();
+  if (/^\d{6}$/.test(cleanCode)) {
+    const plainSecret = decryptSecret(user.twoFactor.secret);
+    if (plainSecret) {
+      const check = verifyTwoFactorToken(cleanCode, plainSecret);
+      if (check.valid && (!check.timeStep || user.twoFactor.lastUsedTimeStep !== check.timeStep)) {
+        codeValid = true;
+      }
+    }
+  } else {
+    const match = verifyBackupCode(cleanCode, user.twoFactor.backupCodes);
+    codeValid = match.matched;
+  }
+
+  if (!codeValid) {
     return res.status(401).json(new ApiResponse(401, null, "Invalid password or verification code. Could not disable 2FA."));
   }
 
@@ -1153,6 +1214,7 @@ const disableTwoFactor = AsyncHandler(async (req, res) => {
   user.twoFactor.tempSecretExpires = null;
   user.twoFactor.backupCodes = [];
   user.twoFactor.lastUsedTimeStep = 0;
+  user.tokenVersion = (user.tokenVersion || 0) + 1;
   await user.save();
 
   return res.status(200).json(
@@ -1209,7 +1271,7 @@ const verifyTwoFactorLogin = AsyncHandler(async (req, res) => {
   let decoded;
   try {
     decoded = jwt.verify(twoFactorToken, process.env.JWT_SECRET);
-  } catch (err) {
+  } catch {
     return res.status(401).json(new ApiResponse(401, null, "2FA verification session expired or invalid. Please login again."));
   }
 
@@ -1217,7 +1279,7 @@ const verifyTwoFactorLogin = AsyncHandler(async (req, res) => {
     return res.status(401).json(new ApiResponse(401, null, "Invalid verification token."));
   }
 
-  const user = await User.findById(decoded._id).select("+twoFactor.secret");
+  const user = await User.findById(decoded._id).select("+twoFactor.secret +twoFactor.backupCodes +twoFactor.lastUsedTimeStep");
   if (!user || !user.twoFactor?.enabled) {
     return res.status(401).json(new ApiResponse(401, null, "User not found or 2FA not enabled."));
   }

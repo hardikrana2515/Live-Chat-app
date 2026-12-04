@@ -44,7 +44,9 @@ const UserRoutes = express.Router()
 UserRoutes.post("/register",
     authLimiter,
     [body("email").isEmail().withMessage("please enter valid e-mail"),
-    body("password").isLength({ min: 8 }).withMessage("Password length should be minimum 8"),
+    body("password")
+      .isLength({ min: 8 }).withMessage("Password length should be minimum 8")
+      .matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/).withMessage("Password must contain uppercase, lowercase, and a number"),
     body("phonenumber").isMobilePhone().withMessage("enter valid mobile number"),
     body("name").notEmpty().withMessage("Name is required"),
     body("userName").notEmpty().withMessage("Username is required")
@@ -63,12 +65,39 @@ UserRoutes.post("/login",
 UserRoutes.post("/logout", userLogout)
 UserRoutes.get("/getUser", Auth, getUser)
 UserRoutes.put("/updateProfile", Auth, updateProfile)
-UserRoutes.put("/changePassword", Auth, updatePassword)
+UserRoutes.put(
+  "/changePassword",
+  Auth,
+  [
+    body("oldpassword").isString().notEmpty().withMessage("Current password is required"),
+    body("newpassword")
+      .isLength({ min: 8 }).withMessage("New password length should be minimum 8")
+      .matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/).withMessage("New password must contain uppercase, lowercase, and a number"),
+  ],
+  validate,
+  updatePassword
+)
 UserRoutes.put("/image", Auth, upload.single("avtar"), validateFileMagicBytes, uploadImage);
 UserRoutes.get("/Alluser", Auth, Alluser);
 
-UserRoutes.post("/password/forgot", authLimiter, forgotPassword);
-UserRoutes.put("/password/reset/:token", authLimiter, resetPassword);
+UserRoutes.post(
+  "/password/forgot",
+  authLimiter,
+  [body("email").isString().isEmail().withMessage("Please enter a valid email").normalizeEmail()],
+  validate,
+  forgotPassword
+);
+UserRoutes.put(
+  "/password/reset/:token",
+  authLimiter,
+  [
+    body("password")
+      .isLength({ min: 8 }).withMessage("Password length should be minimum 8")
+      .matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/).withMessage("Password must contain uppercase, lowercase, and a number"),
+  ],
+  validate,
+  resetPassword
+);
 
 UserRoutes.post("/request/send", Auth, friendReqLimiter, sendRequest);
 UserRoutes.get("/request/get", Auth, getRequests);
@@ -89,6 +118,15 @@ UserRoutes.post("/2fa/setup", Auth, twoFactorLimiter, setupTwoFactor);
 UserRoutes.post("/2fa/confirm", Auth, twoFactorLimiter, confirmTwoFactor);
 UserRoutes.post("/2fa/disable", Auth, twoFactorLimiter, disableTwoFactor);
 UserRoutes.post("/2fa/regenerate-backup-codes", Auth, twoFactorLimiter, regenerateBackupCodes);
-UserRoutes.post("/2fa/verify-login", twoFactorLimiter, verifyTwoFactorLogin);
+UserRoutes.post(
+  "/2fa/verify-login",
+  twoFactorLimiter,
+  [
+    body("twoFactorToken").isString().notEmpty().withMessage("2FA token is required"),
+    body("code").isString().notEmpty().withMessage("Verification code is required"),
+  ],
+  validate,
+  verifyTwoFactorLogin
+);
 
 export default UserRoutes

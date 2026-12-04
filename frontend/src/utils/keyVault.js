@@ -178,8 +178,15 @@ export const decryptIdentityVault = async (vault, recoverySecret, expectedPublic
     throw new Error('Malformed or incomplete vault envelope.');
   }
 
-  if (vault.formatVersion > VAULT_FORMAT_VERSION) {
+  const fmt = vault.formatVersion ?? 1;
+  if (typeof fmt !== 'number' || fmt < 1 || fmt > VAULT_FORMAT_VERSION) {
     throw new Error('Unsupported vault version. Please update Talkyy to restore this key.');
+  }
+  if (vault.cipher && vault.cipher !== 'AES-256-GCM') {
+    throw new Error('Unsupported vault cipher.');
+  }
+  if (vault.kdf && vault.kdf !== 'PBKDF2-HMAC-SHA256') {
+    throw new Error('Unsupported vault key derivation function.');
   }
 
   const normalized = normalizeRecoverySecret(recoverySecret);

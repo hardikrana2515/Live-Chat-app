@@ -281,7 +281,7 @@ const LoginForm = () => {
                 <div className="flex items-center justify-between">
                     <label className="text-xs font-semibold text-[var(--c-primary-ink)]">Password</label>
                     <Link
-                        to="/forgot-password"
+                        to="/password/forgot"
                         className="text-xs text-[#2858E8] hover:text-[#173BB5] font-semibold transition-colors"
                     >
                         Forgot password?

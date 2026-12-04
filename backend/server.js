@@ -45,16 +45,11 @@ const allowedOrigins = [
 
 const corsOptions = {
   origin: (origin, callback) => {
-    if (!origin || process.env.NODE_ENV !== 'production' || allowedOrigins.includes(origin)) {
+    if (!origin) {
       return callback(null, true);
     }
-    try {
-      const url = new URL(origin);
-      if (url.hostname.endsWith('.vercel.app')) {
-        return callback(null, true);
-      }
-    } catch {
-      // ignore parsing error
+    if (allowedOrigins.includes(origin)) {
+      return callback(null, true);
     }
     callback(new Error('CORS not allowed'));
   },
@@ -66,8 +61,8 @@ const io = new Server(server, {
 });
 
 app.use(cors(corsOptions));
-app.use(express.json({ limit: '250mb' }));
-app.use(express.urlencoded({ extended: true, limit: '250mb' }));
+app.use(express.json({ limit: '1mb' }));
+app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 app.use(cookieParser());
 
 // ============================================================================
@@ -116,19 +111,20 @@ app.get('/media/:filename', async (req, res) => {
     }
   }
 
-  // 1. Authenticate user from cookie, Authorization header, or query token
+  // 1. Authenticate user from cookie or Authorization header (never query string)
   let token = req.cookies?.token;
   if (!token && req.headers?.authorization) {
     const authHeader = req.headers.authorization;
     if (authHeader.startsWith('Bearer ')) token = authHeader.slice(7).trim();
     else token = authHeader.trim();
   }
-  if (!token && req.query?.token) {
-    token = String(req.query.token).trim();
-  }
 
   if (!token) {
     return res.status(401).json({ success: false, message: 'Authentication required to access attachment' });
+  }
+
+  if (!process.env.JWT_SECRET) {
+    return res.status(500).json({ success: false, message: 'Server authentication configuration error' });
   }
 
   let decoded;
@@ -138,16 +134,23 @@ app.get('/media/:filename', async (req, res) => {
     return res.status(401).json({ success: false, message: 'Invalid or expired token' });
   }
 
-  const userId = decoded._id || decoded.id;
-  const user = await User.findById(userId).select('tokenVersion');
-  if (!user || (user.tokenVersion || 0) !== (decoded.tokenVersion || 0)) {
-    return res.status(401).json({ success: false, message: 'Session has been revoked' });
+  if (decoded?.tokenType !== 'auth' || decoded?.action === '2fa_verify' || typeof decoded?.tokenVersion !== 'number') {
+    return res.status(401).json({ success: false, message: 'Invalid token scope or missing session version' });
   }
 
-  // 2. Authorize chatroom membership
-  const escapedName = filename.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const message = await Message.findOne({ media: { $regex: escapedName } }).select('chatId Sender isDeleted');
-  if (message) {
+  try {
+    const userId = decoded._id || decoded.id;
+    const user = await User.findById(userId).select('tokenVersion');
+    if (!user || (user.tokenVersion ?? 0) !== decoded.tokenVersion) {
+      return res.status(401).json({ success: false, message: 'Session has been revoked' });
+    }
+
+    // 2. Authorize chatroom membership (fail closed if no matching Message record exists)
+    const escapedName = filename.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const message = await Message.findOne({ media: { $regex: new RegExp(`(^|/)${escapedName}$`) } }).select('chatId Sender isDeleted');
+    if (!message) {
+      return res.status(404).json({ success: false, message: 'Media record not found or access denied' });
+    }
     if (message.isDeleted) {
       return res.status(410).json({ success: false, message: 'Message attachment has been deleted' });
     }
@@ -161,6 +164,8 @@ app.get('/media/:filename', async (req, res) => {
         return res.status(403).json({ success: false, message: 'Forbidden: You are not a member of this chat' });
       }
     }
+  } catch {
+    return res.status(500).json({ success: false, message: 'Failed to authorize media access' });
   }
 
   // 3. Send file with strict anti-XSS and anti-sniff headers
@@ -189,7 +194,10 @@ import { errorHandler } from "./middleware/error.middleware.js";
 app.use(errorHandler);
 
 const port = process.env.PORT || 4000;
-connectDB();
+const isTestEnv = process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST);
+if (!isTestEnv) {
+  connectDB();
+}
 
 import User from "./models/user.model.js";
 import ChatRoom from "./models/Chatroom.model.js";
@@ -201,6 +209,8 @@ app.set('io', io);
 // Multi-device/multi-tab tracking: userId -> Set of socket IDs (Audit M5)
 const onlineUsers = new Map();
 const activeGroupCalls = new Map();
+const activeDirectCalls = new Map();
+const directCallKey = (a, b) => [String(a), String(b)].sort().join("_");
 
 const toId = (v) => String(v?._id ?? v ?? '');
 
@@ -266,7 +276,10 @@ io.use(async (socket, next) => {
       return next(new Error("Authentication error: Unauthorized (invalid token string)"));
     }
 
-    const jwtSecret = process.env.JWT_SECRET || "jwt_secret_key";
+    const jwtSecret = process.env.JWT_SECRET;
+    if (!jwtSecret) {
+      return next(new Error("Authentication error: Server configuration error"));
+    }
     let decoded;
     try {
       decoded = jwt.verify(cleanToken, jwtSecret);
@@ -275,8 +288,11 @@ io.use(async (socket, next) => {
       return next(new Error(`Authentication error: ${jwtErr.message}`));
     }
 
-    if (!decoded?._id) {
-      return next(new Error("Authentication error: Malformed token payload"));
+    if (!decoded?._id || decoded?.tokenType !== "auth" || decoded?.action === "2fa_verify") {
+      return next(new Error("Authentication error: Invalid token scope"));
+    }
+    if (typeof decoded?.tokenVersion !== "number") {
+      return next(new Error("Authentication error: Missing session version"));
     }
 
     const user = await User.findById(decoded._id).select("_id name email userName avtar isOnline blockedUsers tokenVersion");
@@ -285,11 +301,7 @@ io.use(async (socket, next) => {
       return next(new Error("Authentication error: User not found"));
     }
 
-    if (
-      decoded.tokenVersion !== undefined &&
-      user.tokenVersion !== undefined &&
-      decoded.tokenVersion !== user.tokenVersion
-    ) {
+    if (decoded.tokenVersion !== (user.tokenVersion ?? 0)) {
       console.warn(`[Socket Auth] Rejected: Session revoked (tokenVersion mismatch) for user ${decoded._id}`);
       return next(new Error("Authentication error: Session revoked"));
     }
@@ -398,56 +410,6 @@ io.on("connection", (socket) => {
     } catch { /* ignore */ }
   });
 
-  // new reaction: Authorization check — only chat members can broadcast reactions
-  socket.on("new reaction", async (updatedMsg) => {
-    const chatId = toId(updatedMsg?.chatId || updatedMsg?.chat);
-    if (!chatId || !mongoose.isValidObjectId(chatId)) return;
-    const memberIds = await resolveMemberIds(chatId);
-    if (!memberIds.includes(uid)) {
-      console.warn(`[Socket Auth] Unauthorized reaction rejected from user ${uid} in chat ${chatId}`);
-      return;
-    }
-    memberIds.forEach((id) => io.to(id).emit("reaction updated", updatedMsg));
-  });
-
-  // poll update: Authorization check — only chat members can broadcast poll updates
-  socket.on("poll update", async (updatedMsg) => {
-    const chatId = toId(updatedMsg?.chatId || updatedMsg?.chat);
-    if (!chatId || !mongoose.isValidObjectId(chatId)) return;
-    const memberIds = await resolveMemberIds(chatId);
-    if (!memberIds.includes(uid)) {
-      console.warn(`[Socket Auth] Unauthorized poll update rejected from user ${uid} in chat ${chatId}`);
-      return;
-    }
-    memberIds.forEach((id) => io.to(id).emit("poll update", updatedMsg));
-  });
-
-  // delete message: Authorization check — only chat members can broadcast message deletion
-  socket.on("delete message", async (data) => {
-    const chatId = toId(data?.chatId);
-    if (!chatId || !data?.forEveryone || !mongoose.isValidObjectId(chatId)) return;
-    const memberIds = await resolveMemberIds(chatId);
-    if (!memberIds.includes(uid)) {
-      console.warn(`[Socket Auth] Unauthorized message delete broadcast from user ${uid} in chat ${chatId}`);
-      return;
-    }
-    memberIds.forEach((id) => io.to(id).emit("message deleted", data));
-  });
-
-  // edit message: Authorization check — sender identity must match authenticated user
-  socket.on("edit message", async (updatedMsg) => {
-    const chatId = toId(updatedMsg?.chatId || updatedMsg?.chat);
-    if (!chatId || !mongoose.isValidObjectId(chatId)) return;
-    const senderId = toId(updatedMsg?.Sender?._id || updatedMsg?.Sender);
-    if (senderId && senderId !== uid) {
-      console.warn(`[Socket Auth] Edit message spoofing rejected: claimed ${senderId}, authenticated ${uid}`);
-      return;
-    }
-    const memberIds = await resolveMemberIds(chatId);
-    if (!memberIds.includes(uid)) return;
-    memberIds.forEach((id) => io.to(id).emit("message edited", updatedMsg));
-  });
-
   // messages read: Authorization check
   socket.on("messages read", async (data) => {
     const chatId = toId(data?.chatId);
@@ -470,31 +432,8 @@ io.on("connection", (socket) => {
     });
   });
 
-  // new message: Strict sender binding and chat membership enforcement
-  socket.on("new message", async (msg) => {
-    if (!msg) return;
-    const chatId = toId(msg?.chat || msg?.chatId);
-    if (!chatId || !mongoose.isValidObjectId(chatId)) return;
-
-    // Sender MUST match authenticated user
-    const senderId = toId(msg.Sender?._id || msg.Sender);
-    if (senderId && senderId !== uid) {
-      console.warn(`[Socket Auth] Message sender spoofing rejected: claimed ${senderId}, authenticated ${uid}`);
-      return;
-    }
-
-    const memberIds = await resolveMemberIds(chatId);
-    if (!memberIds.includes(uid)) {
-      console.warn(`[Socket Auth] Unauthorized message rejected: user ${uid} not a member of chat ${chatId}`);
-      return;
-    }
-
-    memberIds.forEach((memberId) => {
-      if (memberId && memberId !== uid) {
-        io.to(memberId).emit("message received", msg);
-      }
-    });
-  });
+  // Note: message creation, edit, delete, reaction, and poll broadcasts are emitted
+  // authoritatively from message.controller.js after DB persistence.
 
   // callUser: Authorized 1-to-1 WebRTC call initiation
   socket.on("callUser", async (data) => {
@@ -508,6 +447,11 @@ io.on("connection", (socket) => {
       if (target?.blockedUsers?.some(b => String(b) === uid)) return;
 
       console.log(`[Socket] Authorized callUser from ${uid} (${caller?.name}) to ${targetId}`);
+      activeDirectCalls.set(directCallKey(uid, targetId), {
+        callerId: uid,
+        calleeId: targetId,
+        startedAt: Date.now(),
+      });
       io.to(targetId).emit("callUser", {
         signal: data?.signalData,
         from: uid, // Strictly bind caller to authenticated socket user
@@ -519,29 +463,32 @@ io.on("connection", (socket) => {
     }
   });
 
-  // answerCall: Forward answer signal
+  // answerCall: Forward answer signal only for an active call
   socket.on("answerCall", (data) => {
     const targetId = toId(data?.to);
-    if (!targetId) return;
+    if (!targetId || !mongoose.isValidObjectId(targetId)) return;
+    if (!activeDirectCalls.has(directCallKey(uid, targetId))) return;
     console.log(`[Socket] answerCall from ${uid} to ${targetId}`);
     io.to(targetId).emit("callAccepted", data?.signal);
   });
 
-  // endCall: Terminate 1-to-1 call
+  // endCall: Terminate active 1-to-1 call
   socket.on("endCall", ({ to }) => {
     const targetId = toId(to);
-    if (targetId) {
-      console.log(`[Socket] endCall from ${uid} to ${targetId}`);
-      io.to(targetId).emit("callEnded");
-    }
+    if (!targetId || !mongoose.isValidObjectId(targetId)) return;
+    const key = directCallKey(uid, targetId);
+    if (!activeDirectCalls.has(key)) return;
+    activeDirectCalls.delete(key);
+    console.log(`[Socket] endCall from ${uid} to ${targetId}`);
+    io.to(targetId).emit("callEnded");
   });
 
-  // cameraToggle: Forward camera state
+  // cameraToggle: Forward camera state only during active 1-to-1 call
   socket.on("cameraToggle", (data) => {
     const targetId = toId(data?.to);
-    if (targetId) {
-      io.to(targetId).emit("cameraToggle", { enabled: data?.enabled, from: uid });
-    }
+    if (!targetId || !mongoose.isValidObjectId(targetId)) return;
+    if (!activeDirectCalls.has(directCallKey(uid, targetId))) return;
+    io.to(targetId).emit("cameraToggle", { enabled: data?.enabled, from: uid });
   });
 
   // --- Group Call Handling & Signaling ---
@@ -641,7 +588,7 @@ io.on("connection", (socket) => {
   });
 
   // joinGroupCall: Authorization check — only chat members can join group call rooms
-  socket.on("joinGroupCall", async ({ chatId, user, callType }) => {
+  socket.on("joinGroupCall", async ({ chatId, callType }) => {
     const cId = toId(chatId);
     if (!cId || !mongoose.isValidObjectId(cId)) return;
 
@@ -654,7 +601,7 @@ io.on("connection", (socket) => {
     socket.join(`call_${cId}`);
 
     const userInfo = await User.findById(uid).select('name email avtar isOnline').lean();
-    const verifiedUser = { ...(userInfo || {}), ...(user || {}), _id: uid, socketId: socket.id };
+    const verifiedUser = { ...(userInfo || {}), _id: uid, socketId: socket.id };
 
     if (!activeGroupCalls.has(cId)) {
       activeGroupCalls.set(cId, {
@@ -695,29 +642,36 @@ io.on("connection", (socket) => {
     });
   });
 
-  // groupCallSignal: Forward peer signaling
-  socket.on("groupCallSignal", ({ userToSignal, signal, user }) => {
-    if (userToSignal) {
-      io.to(userToSignal).emit("userGroupCallSignal", {
-        signal,
-        callerId: socket.id,
-        user: { ...(user || {}), _id: uid, socketId: socket.id }
-      });
+  // groupCallSignal: Forward peer signaling only within same active group call
+  socket.on("groupCallSignal", ({ userToSignal, signal }) => {
+    if (!userToSignal) return;
+    let verifiedCaller = null;
+    for (const roomData of activeGroupCalls.values()) {
+      if (roomData.participants.has(socket.id) && roomData.participants.has(userToSignal)) {
+        verifiedCaller = roomData.participants.get(socket.id);
+        break;
+      }
     }
+    if (!verifiedCaller) return;
+    io.to(userToSignal).emit("userGroupCallSignal", {
+      signal,
+      callerId: socket.id,
+      user: verifiedCaller,
+    });
   });
 
-  // groupCameraToggle: Only participants can toggle camera
+  // groupCameraToggle: Only active call participants can toggle camera
   socket.on("groupCameraToggle", ({ chatId, enabled }) => {
     const cId = toId(chatId);
-    if (cId) {
+    if (cId && activeGroupCalls.get(cId)?.participants.has(socket.id)) {
       socket.to(`call_${cId}`).emit("groupCameraToggle", { socketId: socket.id, enabled });
     }
   });
 
-  // groupMuteToggle: Only participants can toggle mute
+  // groupMuteToggle: Only active call participants can toggle mute
   socket.on("groupMuteToggle", ({ chatId, isMuted }) => {
     const cId = toId(chatId);
-    if (cId) {
+    if (cId && activeGroupCalls.get(cId)?.participants.has(socket.id)) {
       socket.to(`call_${cId}`).emit("groupMuteToggle", { socketId: socket.id, isMuted });
     }
   });
@@ -815,6 +769,13 @@ io.on("connection", (socket) => {
       }
     }
 
+    // Clean up active 1-to-1 calls if user has no remaining sockets
+    for (const [key, call] of activeDirectCalls.entries()) {
+      if (call.callerId === uid || call.calleeId === uid) {
+        activeDirectCalls.delete(key);
+      }
+    }
+
     // Clean up online socket tracking
     if (onlineUsers.has(uid)) {
       const userSockets = onlineUsers.get(uid);
@@ -829,6 +790,10 @@ io.on("connection", (socket) => {
   });
 });
 
-server.listen(port, () => {
-  console.log(`App listening on port ${port}`);
-});
+if (!isTestEnv) {
+  server.listen(port, () => {
+    console.log(`App listening on port ${port}`);
+  });
+}
+
+export { app, server, corsOptions };

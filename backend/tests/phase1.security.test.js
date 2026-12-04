@@ -29,7 +29,7 @@ describe('Phase 1 Security QA Suite', () => {
       const app = express();
       app.get('/protected', Auth, (req, res) => res.json({ ok: true }));
       app.use((err, req, res, _next) => {
-        res.status(err.statusCode || 500).json({ message: err.message });
+        res.status(err.statuscode || err.statusCode || 500).json({ message: err.message });
       });
 
       mockUserFindById.mockResolvedValue({ _id: 'user123', tokenVersion: 0 });
@@ -52,7 +52,7 @@ describe('Phase 1 Security QA Suite', () => {
       const app = express();
       app.get('/protected', Auth, (req, res) => res.json({ ok: true }));
       app.use((err, req, res, _next) => {
-        res.status(err.statusCode || 500).json({ message: err.message });
+        res.status(err.statuscode || err.statusCode || 500).json({ message: err.message });
       });
 
       mockUserFindById.mockResolvedValue({ _id: 'user123', tokenVersion: 0 });
@@ -75,7 +75,7 @@ describe('Phase 1 Security QA Suite', () => {
       const app = express();
       app.get('/protected', Auth, (req, res) => res.json({ ok: true, uid: req.user._id }));
       app.use((err, req, res, _next) => {
-        res.status(err.statusCode || 500).json({ message: err.message });
+        res.status(err.statuscode || err.statusCode || 500).json({ message: err.message });
       });
 
       mockUserFindById.mockResolvedValue({ _id: 'user123', tokenVersion: 1 });
@@ -104,9 +104,9 @@ describe('Phase 1 Security QA Suite', () => {
       app.set('trust proxy', 1);
       app.get('/login', limiter, (req, res) => res.json({ ok: true }));
 
-      const r1 = await request(app).get('/login').set('X-Forwarded-For', '1.1.1.1');
-      const r2 = await request(app).get('/login').set('X-Forwarded-For', '2.2.2.2');
-      const r3 = await request(app).get('/login').set('X-Forwarded-For', '3.3.3.3');
+      const r1 = await request(app).get('/login').set('X-Forwarded-For', '1.1.1.1, 203.0.113.5');
+      const r2 = await request(app).get('/login').set('X-Forwarded-For', '2.2.2.2, 203.0.113.5');
+      const r3 = await request(app).get('/login').set('X-Forwarded-For', '3.3.3.3, 203.0.113.5');
 
       expect(r1.status).toBe(200);
       expect(r2.status).toBe(200);
@@ -146,7 +146,7 @@ describe('Phase 1 Security QA Suite', () => {
       app.use(express.json());
       app.use('/api/ChatApp/user', UserRoutes);
       app.use((err, req, res, _next) => {
-        res.status(err.statusCode || 500).json({ message: err.message });
+        res.status(err.statuscode || err.statusCode || 500).json({ message: err.message });
       });
 
       const res = await request(app)
@@ -155,6 +155,87 @@ describe('Phase 1 Security QA Suite', () => {
 
       expect(res.status).toBe(400);
       expect(mockUserFindOne).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('5. CORS, Body Size Limit & /media/:filename Fail-Closed Checks', () => {
+    it('rejects arbitrary *.vercel.app origins in corsOptions', async () => {
+      const { corsOptions } = await import('../server.js');
+      const result = await new Promise((resolve) => {
+        corsOptions.origin('https://evil-phishing-app.vercel.app', (err, allowed) => {
+          resolve({ err, allowed });
+        });
+      });
+
+      expect(result.err).toBeInstanceOf(Error);
+      expect(result.allowed).toBeUndefined();
+    });
+
+    it('rejects oversized >1MB JSON payloads', async () => {
+      const { app } = await import('../server.js');
+      const hugePayload = { data: 'a'.repeat(1_200_000) };
+
+      const res = await request(app)
+        .post('/api/ChatApp/user/password/forgot')
+        .send(hugePayload);
+
+      expect(res.status).toBe(413);
+    });
+
+    it('rejects query-string tokens on /media/:filename', async () => {
+      const { app } = await import('../server.js');
+      const token = jwt.sign(
+        { _id: 'user123', tokenType: 'auth', tokenVersion: 0 },
+        process.env.JWT_SECRET,
+        { expiresIn: '1h' }
+      );
+
+      // Even if a file exists or doesn't, if we test an existing file or check auth order:
+      // Let's create a temporary file in public/media for this test and clean it up
+      const fs = await import('fs');
+      const path = await import('path');
+      const mediaDir = path.join(process.cwd(), 'public', 'media');
+      fs.mkdirSync(mediaDir, { recursive: true });
+      const testFile = path.join(mediaDir, 'vitest_dummy_file.txt');
+      fs.writeFileSync(testFile, 'secret');
+
+      try {
+        const res = await request(app).get(`/media/vitest_dummy_file.txt?token=${token}`);
+        expect(res.status).toBe(401);
+      } finally {
+        fs.unlinkSync(testFile);
+      }
+    });
+
+    it('fails closed (404) on /media/:filename when no Message record links to the file', async () => {
+      const fs = await import('fs');
+      const path = await import('path');
+      const { default: Message } = await import('../models/Message.model.js');
+      vi.spyOn(Message, 'findOne').mockReturnValue({
+        select: vi.fn().mockResolvedValue(null),
+      });
+      mockUserFindById.mockResolvedValue({ _id: 'user123', tokenVersion: 0 });
+
+      const { app } = await import('../server.js');
+      const token = jwt.sign(
+        { _id: 'user123', tokenType: 'auth', tokenVersion: 0 },
+        process.env.JWT_SECRET,
+        { expiresIn: '1h' }
+      );
+
+      const mediaDir = path.join(process.cwd(), 'public', 'media');
+      fs.mkdirSync(mediaDir, { recursive: true });
+      const testFile = path.join(mediaDir, 'vitest_orphan_file.txt');
+      fs.writeFileSync(testFile, 'deleted-secret');
+
+      try {
+        const res = await request(app)
+          .get('/media/vitest_orphan_file.txt')
+          .set('Authorization', `Bearer ${token}`);
+        expect(res.status).toBe(404);
+      } finally {
+        fs.unlinkSync(testFile);
+      }
     });
   });
 });

@@ -10,7 +10,7 @@ import chatContext from "../contexts/ChatContext/chatcontext";
 import userContext from '../contexts/UserContext/userContext';
 import SocketContext from '../contexts/Socket.io.Context/socket.Context';
 import { registerChat, ensureChatKey } from '../utils/cryptoKeys';
-import { getApiBaseUrl, getSafeMediaUrl } from '../contexts/Api.js';
+import { getSafeMediaUrl } from '../contexts/Api.js';
 import Chat, { isChatUnread } from "./Chat";
 
 const ThemeToggle = () => {

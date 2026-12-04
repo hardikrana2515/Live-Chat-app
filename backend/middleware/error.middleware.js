@@ -1,10 +1,17 @@
 import { ApiError } from "../utils/Apierror.js";
 
-const errorHandler = (err, req, res, next) => {
+const errorHandler = (err, req, res, _next) => {
     if (err.code === "LIMIT_FILE_SIZE") {
         return res.status(400).json({
             success: false,
             message: "File exceeds the 150MB upload limit."
+        });
+    }
+
+    if (err.type === "entity.too.large" || err.status === 413) {
+        return res.status(413).json({
+            success: false,
+            message: "Request payload too large."
         });
     }
 

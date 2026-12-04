@@ -6,7 +6,6 @@ import {AccessChat,fetchChat,
         addtoGroup,RemovefromGroup,
         makeAdmin,LeaveGroup,UploadGroupIcon,
         DeleteGroup,RemoveAdmin,UpdateGroupKeys} from "../controller/Chat.controller.js"
-import {body} from "express-validator"
 import upload, { validateFileMagicBytes } from "../middleware/multer.js"
 
 const groupCreateLimiter = rateLimit({ windowMs: 60 * 1000, max: 15, message: "Too many groups created. Please wait a minute." });

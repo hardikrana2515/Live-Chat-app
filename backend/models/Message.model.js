@@ -19,8 +19,6 @@ const messageSchma = mongoose.Schema(
     },
     idempotencyKey: {
       type: String,
-      sparse: true,
-      index: true,
       maxlength: 128,
     },
     status: {
@@ -94,6 +92,12 @@ const messageSchma = mongoose.Schema(
     timestamps: true,
   }
 );
+
+messageSchma.index(
+  { Sender: 1, chatId: 1, idempotencyKey: 1 },
+  { unique: true, partialFilterExpression: { idempotencyKey: { $type: "string" } } }
+);
+messageSchma.index({ chatId: 1, _id: -1 });
 
 const Message = mongoose.model("Message", messageSchma);
 

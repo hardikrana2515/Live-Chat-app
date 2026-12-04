@@ -12,7 +12,7 @@ import PollMessage from './PollMessage';
 import EncryptedAttachment from './EncryptedAttachment';
 import EditMessageModal from './EditMessageModal';
 import SocketContext from '../contexts/Socket.io.Context/socket.Context.js';
-import { getApiBaseUrl } from '../contexts/Api.js';
+import { getApiBaseUrl, getSafeMediaUrl } from '../contexts/Api.js';
 
 const formatCallDuration = (seconds) => {
     if (!seconds || seconds <= 0) return '0:00';
@@ -74,6 +74,8 @@ const AllchatMsg = ({ onStartCall }) => {
     // Message ids we already fired a mark-read request for (prevents duplicate
     // requests while the request is still in flight or in StrictMode double-renders)
     const markedReadRef = useRef(new Set());
+    const lastMsgIdRef = useRef(null);
+    const lastChatIdRef = useRef(null);
 
     const scrollToBottom = () => {
         (Endmsg.current?.scrollIntoView({ behavior: 'smooth' }))
@@ -91,10 +93,26 @@ const AllchatMsg = ({ onStartCall }) => {
             // Restore the pre-prepend scroll offset
             el.scrollTop = el.scrollHeight - anchor.sh + anchor.st;
             anchorRef.current = null;
-        } else {
+            return;
+        }
+
+        const currentChatId = selectedchat?._id || null;
+        const latestMsgId = Allmsg.length ? Allmsg[Allmsg.length - 1]?._id : null;
+        const chatChanged = currentChatId !== lastChatIdRef.current;
+        const newTailMessage = latestMsgId && latestMsgId !== lastMsgIdRef.current;
+        const isNearBottom = el ? (el.scrollHeight - el.scrollTop - el.clientHeight) < 160 : true;
+
+        lastChatIdRef.current = currentChatId;
+        lastMsgIdRef.current = latestMsgId;
+
+        if (chatChanged || (newTailMessage && isNearBottom)) {
             scrollToBottom();
         }
     }, [Allmsg, selectedchat])
+
+    useEffect(() => {
+        markedReadRef.current.clear();
+    }, [user?._id])
 
     useEffect(() => {
         if (isAuthReady && selectedchat) {
@@ -114,7 +132,11 @@ const AllchatMsg = ({ onStartCall }) => {
             unreadIds.push(M._id);
         });
         if (unreadIds.length > 0) {
-            ReadBy(unreadIds, selectedchat?._id);
+            Promise.resolve(ReadBy(unreadIds, selectedchat?._id)).then((res) => {
+                if (!res) {
+                    unreadIds.forEach((id) => markedReadRef.current.delete(id));
+                }
+            });
         }
     }, [user, Allmsg, selectedchat])
 
@@ -194,13 +216,7 @@ const AllchatMsg = ({ onStartCall }) => {
                                         <img
                                             alt={sender.name || "User"}
                                             loading="lazy"
-                                            src={
-                                                sender.avtar?.startsWith("data:image")
-                                                    ? sender.avtar
-                                                    : sender.avtar
-                                                        ? `http://localhost:4000${sender.avtar}`
-                                                        : "/avtar.png"
-                                            }
+                                            src={getSafeMediaUrl(sender.avtar) || "/avtar.png"}
                                             className="object-cover border border-[var(--c-line)]"
                                         />
                                     </div>
@@ -209,7 +225,7 @@ const AllchatMsg = ({ onStartCall }) => {
                                 {/* Bubble */}
                                 {(m.poll && m.poll.question) ? (
                                     <PollMessage message={m} />
-                                ) : (m.message.trim() === '' && m.media.trim() === '') ? (
+                                ) : ((m.message || '').trim() === '' && (m.media || '').trim() === '') ? (
                                     <div
                                         className={`chat-bubble rounded-2xl ${isSender ? 'bg-[var(--c-surface)] border border-[var(--c-line)] text-[var(--c-link)]' : 'bg-[var(--c-surface-80)] border border-[var(--c-line)] text-[var(--c-text-2)]'
                                             } italic text-xs max-w-xs sm:max-w-md shadow-sm`}
@@ -312,7 +328,7 @@ const AllchatMsg = ({ onStartCall }) => {
                                                             <div className="w-10 h-10 rounded-full overflow-hidden shrink-0 border border-[var(--c-line)] bg-[var(--c-panel)] flex items-center justify-center">
                                                                 {contact.avtar ? (
                                                                     <img
-                                                                        src={contact.avtar.startsWith('data:') ? contact.avtar : `http://localhost:4000${contact.avtar}`}
+                                                                        src={getSafeMediaUrl(contact.avtar) || "/avtar.png"}
                                                                         alt={contact.name}
                                                                         loading="lazy"
                                                                         className="w-full h-full object-cover"

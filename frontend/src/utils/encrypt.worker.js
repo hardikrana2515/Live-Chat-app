@@ -28,21 +28,16 @@ const rawEncrypt = (payload, secret) => {
 
 const rawDecrypt = (payload, secret) => {
     const parts = payload.split('.');
-    if (parts.length === 3) {
-        const [ivB64, body, mac] = parts;
-        const expectedMac = CryptoJS.HmacSHA256(`${ivB64}.${body}`, secret).toString();
-        if (mac !== expectedMac) {
-            return null; // Tamper detected
-        }
-        const iv = CryptoJS.enc.Base64.parse(ivB64);
-        return CryptoJS.AES.decrypt(body, secret, { iv }).toString(CryptoJS.enc.Utf8) || null;
-    } else if (parts.length === 2) {
-        // Backward-compatible unauthenticated 2-part format
-        const [ivB64, body] = parts;
-        const iv = CryptoJS.enc.Base64.parse(ivB64);
-        return CryptoJS.AES.decrypt(body, secret, { iv }).toString(CryptoJS.enc.Utf8) || null;
+    if (parts.length !== 3) {
+        return null; // Reject unauthenticated 2-part ciphertexts
     }
-    return null;
+    const [ivB64, body, mac] = parts;
+    const expectedMac = CryptoJS.HmacSHA256(`${ivB64}.${body}`, secret).toString();
+    if (mac !== expectedMac) {
+        return null; // Tamper detected
+    }
+    const iv = CryptoJS.enc.Base64.parse(ivB64);
+    return CryptoJS.AES.decrypt(body, secret, { iv }).toString(CryptoJS.enc.Utf8) || null;
 };
 
 self.onmessage = (e) => {

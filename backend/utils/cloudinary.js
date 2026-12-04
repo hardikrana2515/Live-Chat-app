@@ -2,11 +2,19 @@ import { v2 as cloudinary } from 'cloudinary';
 import fs from 'fs';
 import path from 'path';
 
-cloudinary.config({
-  cloud_name: process.env.CLOUDINARY_CLOUD_NAME || 'dchfzng55',
-  api_key: process.env.CLOUDINARY_API_KEY || '931117663675283',
-  api_secret: process.env.CLOUDINARY_API_SECRET || 'F1d6mBUdpRShhZgIfGfFMP9U_Os',
-});
+const hasCloudinaryConfig = Boolean(
+  process.env.CLOUDINARY_CLOUD_NAME &&
+  process.env.CLOUDINARY_API_KEY &&
+  process.env.CLOUDINARY_API_SECRET
+);
+
+if (hasCloudinaryConfig) {
+  cloudinary.config({
+    cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+    api_key: process.env.CLOUDINARY_API_KEY,
+    api_secret: process.env.CLOUDINARY_API_SECRET,
+  });
+}
 
 /**
  * Uploads a local file to Cloudinary with automatic cleanup and fallback.
@@ -16,7 +24,7 @@ cloudinary.config({
  * @returns {Promise<string|null>} - Returns Cloudinary secure_url or null on failure
  */
 export const uploadToCloudinary = async (localFilePath, folder = 'talkyy', resourceType = 'auto') => {
-  if (!localFilePath || !fs.existsSync(localFilePath)) return null;
+  if (!hasCloudinaryConfig || !localFilePath || !fs.existsSync(localFilePath)) return null;
 
   try {
     const isRaw = localFilePath.endsWith('.enc') || localFilePath.endsWith('.bin') || resourceType === 'raw';

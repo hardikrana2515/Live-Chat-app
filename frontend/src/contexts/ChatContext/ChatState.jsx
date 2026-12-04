@@ -357,6 +357,7 @@ const ChatState = ({ children }) => {
           registerChat(withKeys || updatedChat);
         } catch (e) {
           console.warn("Group key rotation failed:", e?.message);
+          toast.warning("Member removed, but group key rotation failed. Re-open chat to retry.");
         }
       }
 
@@ -399,6 +400,7 @@ const ChatState = ({ children }) => {
         }
       } catch (e) {
         console.warn("Group key distribution failed:", e?.message);
+        toast.warning("Group key distribution failed for new members.");
       }
     }
 
@@ -423,17 +425,15 @@ const ChatState = ({ children }) => {
   }
 
   const LeaveGroup = async (chatId) => {
-    // E2EE: rotate the group key BEFORE leaving (excluding my own access is
-    // unnecessary — createGroupKeyWraps keeps a wrap for me too, so a failed
-    // leave below doesn't lock me out of a group I'm still in). (Issue 3.2)
+    // E2EE: rotate the group key BEFORE leaving, excluding the departing user's
+    // own wrap so forward secrecy is preserved once they leave.
     const chat = getRegisteredChat(chatId) || selectedchat;
     if (chat && chat._id) {
       try {
         const myId = String(user?._id);
         const remaining = (chat.members || []).filter((m) => String(m?._id ?? m) !== myId);
-        const { groupKeys, chatKey } = await createGroupKeyWraps(chat, remaining, user?._id);
+        const { groupKeys } = await createGroupKeyWraps(chat, remaining, user?._id, { excludeSelf: true });
         await putGroupKeys(chatId, groupKeys, false);
-        setCachedChatKey(chatId, chatKey);
       } catch (e) {
         console.warn("Group key rotation before leave failed:", e?.message);
       }

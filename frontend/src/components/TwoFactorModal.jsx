@@ -31,6 +31,7 @@ const TwoFactorModal = ({ isOpen, onClose }) => {
   // Setup data
   const [setupData, setSetupData] = useState(null); // { qrCode, manualKey, issuer, account }
   const [confirmCode, setConfirmCode] = useState('');
+  const [disableCode, setDisableCode] = useState('');
   const [backupCodes, setBackupCodes] = useState([]);
 
   // Disable / Regen forms
@@ -103,16 +104,17 @@ const TwoFactorModal = ({ isOpen, onClose }) => {
 
   const handleDisable2FA = async (e) => {
     e.preventDefault();
-    if (!password) {
-      return toast.error('Password is required to disable 2FA');
+    if (!password || !disableCode.trim()) {
+      return toast.error('Current password and 2FA code are required to disable 2FA');
     }
 
     setLoading(true);
     try {
-      await disable2FA(password);
+      await disable2FA(password, disableCode.trim());
       setStatus({ enabled: false, backupCodesRemaining: 0 });
       setStep('VIEW');
       setPassword('');
+      setDisableCode('');
       toast.success('Two-factor authentication disabled');
     } catch (err) {
       toast.error(err.message || 'Failed to disable 2FA');
@@ -154,11 +156,13 @@ const TwoFactorModal = ({ isOpen, onClose }) => {
     
     const element = document.createElement('a');
     const file = new Blob([fileContent], { type: 'text/plain' });
-    element.href = URL.createObjectURL(file);
+    const blobUrl = URL.createObjectURL(file);
+    element.href = blobUrl;
     element.download = `talkyy-backup-codes-${Date.now()}.txt`;
     document.body.appendChild(element);
     element.click();
     document.body.removeChild(element);
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
     toast.success('Backup codes file downloaded!');
   };
 
@@ -411,7 +415,7 @@ const TwoFactorModal = ({ isOpen, onClose }) => {
               <FiAlertTriangle className="text-lg shrink-0 mt-0.5 text-[#DC2626]" />
               <div className="text-xs leading-relaxed">
                 <span className="font-bold block">Disable Two-Factor Protection?</span>
-                Your account will only be protected by your password. Enter your current password to proceed.
+                Your account will only be protected by your password. Enter your current password and a 6-digit authenticator or backup code to proceed.
               </div>
             </div>
 
@@ -434,6 +438,20 @@ const TwoFactorModal = ({ isOpen, onClose }) => {
               </div>
             </div>
 
+            <div className="space-y-1">
+              <label className="block text-xs font-semibold text-[var(--c-text-2,#64748B)]">
+                Authenticator or Backup Code
+              </label>
+              <input
+                type="text"
+                required
+                value={disableCode}
+                onChange={(e) => setDisableCode(e.target.value)}
+                placeholder="6-digit code or XXXX-XXXX"
+                className="w-full px-3 py-2 bg-[var(--c-canvas-80,#F8FAFC)] border border-[var(--c-line,#E2E8F0)] rounded-xl text-xs text-[var(--c-text,#0F172A)] focus:outline-none focus:border-[#DC2626] transition"
+              />
+            </div>
+
             <div className="flex gap-2 pt-2">
               <button
                 type="button"
@@ -444,7 +462,7 @@ const TwoFactorModal = ({ isOpen, onClose }) => {
               </button>
               <button
                 type="submit"
-                disabled={loading || !password}
+                disabled={loading || !password || !disableCode.trim()}
                 className="flex-1 py-2.5 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition disabled:opacity-50 shadow-md"
               >
                 {loading ? (

@@ -111,6 +111,43 @@ const UserState = ({ children }) => {
         const uid = user?._id;
         if (!uid) throw new Error("User must be logged in.");
 
+        // If a vault already exists and we have the local identity keypair,
+        // re-wrap the existing keypair with the new recovery secret instead of
+        // generating a new keypair (which would break all past chat history).
+        if (vaultData?.hasVault) {
+            const existingIdentity = await ensureIdentityKey(uid);
+            if (existingIdentity) {
+                const identityId = vaultData.identityId || `id_${uid}_${Date.now()}`;
+                const { vault, publicKeyFingerprint } = await encryptIdentityVault(
+                    existingIdentity.privateKey,
+                    existingIdentity.publicKeyB64,
+                    identityId,
+                    recoverySecret
+                );
+                const res = await API.put("user/vault", {
+                    expectedVersion: vaultData.version || 1,
+                    vault
+                }, {
+                    headers: { Authorization: user.token || localStorage.getItem("token") },
+                    withCredentials: true
+                });
+                const nextVersion = res?.data?.data?.version || (vaultData.version || 1) + 1;
+                setIdentityState('READY');
+                setVaultData((prev) => ({
+                    ...(prev || {}),
+                    hasIdentity: true,
+                    hasVault: true,
+                    identityId,
+                    version: nextVersion,
+                    publicKey: existingIdentity.publicKeyB64,
+                    publicKeyFingerprint,
+                    vault
+                }));
+                toast.success("Recovery key rotated! Your existing chat history remains intact.");
+                return;
+            }
+        }
+
         const identity = await generateNewIdentityKey(uid);
         const identityId = `id_${uid}_${Date.now()}`;
         const { vault, publicKeyFingerprint } = await encryptIdentityVault(
@@ -178,6 +215,15 @@ const UserState = ({ children }) => {
         });
 
         clearLocalIdentityKey(uid);
+        setVaultData({
+            hasIdentity: false,
+            hasVault: false,
+            identityId: '',
+            version: (vaultData?.version || 1) + 1,
+            publicKey: '',
+            publicKeyFingerprint: '',
+            vault: null
+        });
         setIdentityState('SETUP_REQUIRED');
         setShowSetupModal(true);
         toast.info("Identity reset. Setting up fresh encryption keypair.");
@@ -377,6 +423,22 @@ const UserState = ({ children }) => {
         // can be decrypted by the next one in this tab (identity keys themselves
         // stay in localStorage so re-login can still read old messages).
         clearRuntimeKeys();
+        const resetClientAuthState = () => {
+            localStorage.removeItem("token");
+            localStorage.removeItem("userInfo");
+            setUser({});
+            setLogin(true);
+            setIdentityState('LOADING');
+            setVaultData(null);
+            setShowSetupModal(false);
+            setShowRecoveryModal(false);
+            setShowResetModal(false);
+            setCard(false);
+            setSearchUser([]);
+            setFriendRequests([]);
+            navigate("/login");
+        };
+
         try {
             await API.post("user/logout", {}, {
                 headers: {
@@ -385,18 +447,10 @@ const UserState = ({ children }) => {
                 withCredentials: true
             });
 
-            localStorage.removeItem("token");
-            localStorage.removeItem("userInfo");
             toast.success("Logged out successfully!");
-            setUser({});
-            setLogin(true);
-            navigate("/login");
+            resetClientAuthState();
         } catch {
-            localStorage.removeItem("token");
-            localStorage.removeItem("userInfo");
-            setUser({});
-            setLogin(true);
-            navigate("/login");
+            resetClientAuthState();
         }
     }
 

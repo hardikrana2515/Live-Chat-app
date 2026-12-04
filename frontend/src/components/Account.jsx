@@ -18,7 +18,7 @@ import {
   FiSmile
 } from "react-icons/fi";
 import userContext from '../contexts/UserContext/userContext';
-import { getApiBaseUrl, getSafeMediaUrl } from '../contexts/Api.js';
+import { getSafeMediaUrl } from '../contexts/Api.js';
 import { toast } from 'react-toastify';
 import TwoFactorModal from './TwoFactorModal.jsx';
 import {
@@ -139,6 +139,7 @@ const Account = () => {
   const handleFileSelect = (e) => {
     const file = e.target.files[0];
     if (file) {
+      if (imgPreview) URL.revokeObjectURL(imgPreview);
       setImg(file);
       setImgPreview(URL.createObjectURL(file));
     }
@@ -146,6 +147,7 @@ const Account = () => {
 
   const handleCancelImage = () => {
     setImg(null);
+    if (imgPreview) URL.revokeObjectURL(imgPreview);
     setImgPreview(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };

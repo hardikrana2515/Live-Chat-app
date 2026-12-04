@@ -69,7 +69,7 @@ class ErrorBoundary extends React.Component {
           >
             Reload Page
           </button>
-          {this.state.error && (
+          {import.meta.env.DEV && this.state.error && (
             <pre
               style={{
                 marginTop: '2rem',

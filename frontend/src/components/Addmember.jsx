@@ -5,6 +5,7 @@ import { FaSearch } from "react-icons/fa";
 import { MdOutlineArrowBack } from "react-icons/md";
 import { IoMdAdd } from "react-icons/io";
 import { toast } from "react-toastify";
+import { getSafeMediaUrl } from "../contexts/Api.js";
 
 const Addmember = () => {
     const {
@@ -161,11 +162,7 @@ const Addmember = () => {
                                 className="flex items-center w-full gap-4 p-2 rounded-md hover:bg-[var(--c-surface)] cursor-pointer transition-all duration-200"
                             >
                                 <img
-                                    src={
-                                        u.avtar?.startsWith("data:image")
-                                            ? u.avtar
-                                            : `http://localhost:4000${u.avtar}`
-                                    }
+                                    src={getSafeMediaUrl(u.avtar) || "/avtar.png"}
                                     alt={u.userName}
                                     className="w-10 h-10 sm:w-12 sm:h-12 rounded-full object-cover"
                                 />
@@ -188,11 +185,7 @@ const Addmember = () => {
                                     className="flex items-center gap-2 px-3 py-1 bg-[var(--c-surface)] rounded-md"
                                 >
                                     <img
-                                        src={
-                                            u.avtar?.startsWith("data:image")
-                                                ? u.avtar
-                                                : `http://localhost:4000${u.avtar}`
-                                        }
+                                        src={getSafeMediaUrl(u.avtar) || "/avtar.png"}
                                         alt={u.userName}
                                         className="w-6 h-6 rounded-full object-cover"
                                     />

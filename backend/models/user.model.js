@@ -66,8 +66,14 @@ const userschema = new mongoose.Schema(
     lastSeen: {
       type: Date,
     },
-    resetPasswordToken: String,
-    resetPasswordExpire: Date,
+    resetPasswordToken: {
+      type: String,
+      select: false,
+    },
+    resetPasswordExpire: {
+      type: Date,
+      select: false,
+    },
     tokenVersion: {
       type: Number,
       default: 0,
@@ -138,18 +144,22 @@ const userschema = new mongoose.Schema(
         salt: {
           type: String,
           default: "",
+          select: false,
         },
         nonce: {
           type: String,
           default: "",
+          select: false,
         },
         ciphertext: {
           type: String,
           default: "",
+          select: false,
         },
         aad: {
           type: String,
           default: "",
+          select: false,
         },
         updatedAt: {
           type: Date,
@@ -176,25 +186,29 @@ const userschema = new mongoose.Schema(
         type: Date,
         default: null,
       },
-      backupCodes: [
-        {
-          codeHash: {
-            type: String,
-            required: true,
+      backupCodes: {
+        type: [
+          {
+            codeHash: {
+              type: String,
+              required: true,
+            },
+            used: {
+              type: Boolean,
+              default: false,
+            },
+            usedAt: {
+              type: Date,
+              default: null,
+            },
           },
-          used: {
-            type: Boolean,
-            default: false,
-          },
-          usedAt: {
-            type: Date,
-            default: null,
-          },
-        },
-      ],
+        ],
+        select: false,
+      },
       lastUsedTimeStep: {
         type: Number,
         default: 0,
+        select: false,
       },
     },
   },
@@ -204,8 +218,11 @@ const userschema = new mongoose.Schema(
 );
 
 userschema.methods.generateAuthToken = function () {
+  if (!process.env.JWT_SECRET) {
+    throw new Error("JWT_SECRET is not configured");
+  }
   const token = jwt.sign(
-    { _id: this._id, tokenVersion: this.tokenVersion || 0 },
+    { _id: this._id, tokenType: "auth", tokenVersion: this.tokenVersion || 0 },
     process.env.JWT_SECRET,
     {
       expiresIn: process.env.JWT_EXPIRATION || "7d",

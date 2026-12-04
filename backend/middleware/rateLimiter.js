@@ -45,11 +45,8 @@ export const rateLimit = ({
   if (cleanupTimer.unref) cleanupTimer.unref();
 
   return (req, res, next) => {
-    // Extract real client IP through reverse proxies (e.g. Nginx, Cloudflare)
-    const forwarded = req.headers["x-forwarded-for"];
-    const realIp = forwarded
-      ? String(forwarded).split(",")[0].trim()
-      : req.ip || req.socket.remoteAddress || "127.0.0.1";
+    // Use Express's trust-proxy-verified req.ip (never raw spoofable X-Forwarded-For)
+    const realIp = req.ip || req.socket?.remoteAddress || "127.0.0.1";
 
     // Scope by authenticated user ID if present; fallback to real client IP
     const key = req.user?._id ? `user:${req.user._id}` : `ip:${realIp}`;
