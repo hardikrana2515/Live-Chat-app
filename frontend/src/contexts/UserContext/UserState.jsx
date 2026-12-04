@@ -1,6 +1,6 @@
 import UserContext from "./userContext";
 import API from "../Api.js"
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useNavigate } from "react-router-dom"
 import { toast } from 'react-toastify'
 import {
@@ -46,6 +46,8 @@ const UserState = ({ children }) => {
     const [show2FAOnboarding, setShow2FAOnboarding] = useState(false);
     const [showAvatarOnboarding, setShowAvatarOnboarding] = useState(false);
     const navigate = useNavigate()
+    const userRef = useRef(user);
+    userRef.current = user;
 
     // Make the active user available to the E2EE layer during render (before
     // any child effect runs) so key derivation works on first paint. (Issue 3.2)
@@ -58,7 +60,7 @@ const UserState = ({ children }) => {
         return !avtar || avtar.startsWith('data:image/svg+xml;base64,');
     };
 
-    const checkIdentityStatus = useCallback(async (targetUser = user) => {
+    const checkIdentityStatus = useCallback(async (targetUser = userRef.current) => {
         const uid = targetUser?._id;
         const token = targetUser?.token || localStorage.getItem("token");
         if (!uid || !token) return;
@@ -135,12 +137,12 @@ const UserState = ({ children }) => {
             console.warn("[E2EE] Failed to verify identity status:", e);
             setIdentityState('IDLE');
         }
-    }, [user]);
+    }, []);
 
-    // Check identity status whenever authenticated user changes
+    // Check identity & onboarding status whenever the logged-in user ID changes
     useEffect(() => {
         if (!user?._id) return;
-        checkIdentityStatus(user);
+        checkIdentityStatus(userRef.current);
     }, [user?._id, checkIdentityStatus]);
 
     const performInitialSetup = async (recoverySecret) => {
@@ -224,8 +226,8 @@ const UserState = ({ children }) => {
     const complete2FAOnboarding = async () => {
         setShow2FAOnboarding(false);
         await checkIdentityStatus({
-            ...user,
-            twoFactor: { ...(user?.twoFactor || {}), enabled: true },
+            ...userRef.current,
+            twoFactor: { ...(userRef.current?.twoFactor || {}), enabled: true },
         });
     };
 

@@ -61,6 +61,11 @@ const TwoFactorModal = ({ isOpen, onClose, mandatory = false }) => {
       const data = await get2FAStatus();
       if (data) {
         setStatus(data);
+        if (mandatory && !data.enabled) {
+          const setupRes = await setup2FA();
+          setSetupData(setupRes);
+          setStep('SETUP');
+        }
       }
     } catch (err) {
       toast.error(err.message || 'Failed to fetch 2FA status');

@@ -79,6 +79,35 @@ describe('Strict Onboarding Pipeline: SignUp -> Login -> 2FA -> Vault -> Avatar 
     // Vault setup must NOT open until 2FA is completed
     expect(result.current.showSetupModal).toBe(false);
     expect(result.current.showAvatarOnboarding).toBe(false);
+
+    // Confirming 2FA (which calls GetUser) must NOT close 2FA modal prematurely before user saves backup codes
+    API.post.mockResolvedValue({ data: { data: { enabled: true, backupCodes: ['1111-2222'] } } });
+    API.get.mockImplementation((url) => {
+      if (url === 'user/getUser') {
+        return Promise.resolve({ data: { data: { ...newUser, twoFactor: { enabled: true } } } });
+      }
+      if (url === 'user/vault') {
+        return Promise.resolve({ data: { data: { hasIdentity: false, hasVault: false } } });
+      }
+      return Promise.resolve({ data: { data: {} } });
+    });
+
+    await act(async () => {
+      await result.current.confirm2FA('123456');
+    });
+
+    // Still on 2FA backup codes screen until user clicks "I Have Saved My Codes"
+    expect(result.current.show2FAOnboarding).toBe(true);
+    expect(result.current.showSetupModal).toBe(false);
+
+    // User clicks "I Have Saved My Codes" -> triggers complete2FAOnboarding -> opens Vault Backup!
+    await act(async () => {
+      await result.current.complete2FAOnboarding();
+    });
+
+    expect(result.current.show2FAOnboarding).toBe(false);
+    expect(result.current.showSetupModal).toBe(true);
+    expect(result.current.showAvatarOnboarding).toBe(false);
   });
 
   it('advances from 2FA -> Vault Backup -> Skippable Profile Pic Upload', async () => {
