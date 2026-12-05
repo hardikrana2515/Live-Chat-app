@@ -106,8 +106,8 @@ const ChatState = ({ children }) => {
   }
 
   // Distribute group-key wraps to the server (opaque ciphertext only). (Issue 3.2)
-  const putGroupKeys = async (chatId, groupKeys, merge = false) => {
-    const res = await API.put("chat/groupkey", { chatId, groupKeys, merge }, {
+  const putGroupKeys = async (chatId, groupKeys, merge = false, rotate = false) => {
+    const res = await API.put("chat/groupkey", { chatId, groupKeys, merge, rotate }, {
       headers: {
         "Content-Type": "application/json",
         Authorization: user.token
@@ -177,13 +177,15 @@ const ChatState = ({ children }) => {
     if (!myId) return;
     for (const c of chats) {
       if (!c || !c.isGroup) continue;
-      if (c.groupKeys && c.groupKeys[myId]) continue;
+      // Never overwrite an existing group's key map — if another member already
+      // published keys, wait for healGroupKeys / peer key sharing instead.
+      if (c.groupKeys && Object.keys(c.groupKeys).length > 0) continue;
       const creatorId = String(c.creator?._id ?? c.creator ?? "");
       const isAdmin = (c.admins || []).some((a) => String(a?._id ?? a) === myId);
       if (creatorId !== myId && !isAdmin) continue;
       try {
         const { groupKeys, chatKey } = await createGroupKeyWraps(c, c.members, user?._id);
-        const updated = await putGroupKeys(c._id, groupKeys, false);
+        const updated = await putGroupKeys(c._id, groupKeys, false, false);
         setCachedChatKey(c._id, chatKey);
         if (updated) registerChat(updated);
       } catch (e) {
@@ -352,7 +354,7 @@ const ChatState = ({ children }) => {
         registerChat(updatedChat);
         try {
           const { groupKeys, chatKey } = await createGroupKeyWraps(updatedChat, updatedChat.members, user?._id);
-          const withKeys = await putGroupKeys(chatId, groupKeys, false);
+          const withKeys = await putGroupKeys(chatId, groupKeys, false, true);
           setCachedChatKey(chatId, chatKey);
           registerChat(withKeys || updatedChat);
         } catch (e) {
@@ -384,18 +386,19 @@ const ChatState = ({ children }) => {
     // can decrypt from their very first message (Issue 3.2).
     if (chat && chat._id) {
       try {
-        try {
-          // Re-wrap the CURRENT group key for the newcomers only — existing
-          // members' wraps reference the same key and must stay untouched.
+        const hasExistingGroupKeys = chat.groupKeys && Object.keys(chat.groupKeys).length > 0;
+        if (hasExistingGroupKeys) {
+          // Re-wrap the CURRENT group key for the newcomers only — never overwrite
+          // existing members' keys if rekeyGroupKeyFor cannot unwrap locally.
           const { groupKeys, chatKey } = await rekeyGroupKeyFor(chat, members, user?._id);
           await putGroupKeys(chatId, groupKeys, true);
           setCachedChatKey(chatId, chatKey);
-        } catch {
-          // Legacy group without a group key yet: create one for everybody.
+        } else {
+          // Legacy group without any group key yet: create one for everybody.
           const { groupKeys, chatKey } = await createGroupKeyWraps(
             chat, [...(chat.members || []), ...members], user?._id
           );
-          await putGroupKeys(chatId, groupKeys, false);
+          await putGroupKeys(chatId, groupKeys, false, false);
           setCachedChatKey(chatId, chatKey);
         }
       } catch (e) {
@@ -433,7 +436,7 @@ const ChatState = ({ children }) => {
         const myId = String(user?._id);
         const remaining = (chat.members || []).filter((m) => String(m?._id ?? m) !== myId);
         const { groupKeys } = await createGroupKeyWraps(chat, remaining, user?._id, { excludeSelf: true });
-        await putGroupKeys(chatId, groupKeys, false);
+        await putGroupKeys(chatId, groupKeys, false, true);
       } catch (e) {
         console.warn("Group key rotation before leave failed:", e?.message);
       }

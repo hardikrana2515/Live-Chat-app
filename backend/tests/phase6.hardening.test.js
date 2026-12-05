@@ -75,4 +75,33 @@ describe('Phase 6 Group Admin, ObjectId & Query Bound QA Suite', () => {
 
     expect(res.status).toBe(200);
   });
+
+  it('rejects UpdateGroupKeys non-merge overwrite when groupKeys already exist without rotate: true', async () => {
+    const adminId = '507f1f77bcf86cd799439011';
+    const chatId = '507f1f77bcf86cd799439031';
+
+    vi.spyOn(ChatRoom, 'findById').mockResolvedValue({
+      _id: chatId,
+      isGroup: true,
+      creator: adminId,
+      admins: [adminId],
+      members: [adminId],
+      groupKeys: { [adminId]: { by: adminId, byKey: 'pk', key: 'wrapped' } },
+    });
+
+    const { UpdateGroupKeys } = await import('../controller/Chat.controller.js');
+    const app = express();
+    app.use(express.json());
+    app.put('/groupkey', (req, res, next) => { req.user = { _id: adminId }; next(); }, UpdateGroupKeys);
+
+    const res = await request(app)
+      .put('/groupkey')
+      .send({
+        chatId,
+        merge: false,
+        groupKeys: { [adminId]: { by: adminId, byKey: 'pk', key: 'new_wrapped' } },
+      });
+
+    expect(res.status).toBe(409);
+  });
 });

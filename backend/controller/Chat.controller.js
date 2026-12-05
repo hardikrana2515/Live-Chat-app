@@ -731,7 +731,7 @@ const UploadGroupIcon = AsyncHandler(async (req, res) => {
 // `merge: true` adds/overwrites entries (used when adding members);
 // otherwise the whole map is replaced (used to rotate keys on remove/leave).
 const UpdateGroupKeys = AsyncHandler(async (req, res) => {
-  const { chatId, groupKeys, merge } = req.body;
+  const { chatId, groupKeys, merge, rotate } = req.body;
 
   if (!chatId || !mongoose.isValidObjectId(chatId)) {
     return res.status(400).json(new ApiResponse(400, null, "Valid chatId is required"));
@@ -754,6 +754,15 @@ const UpdateGroupKeys = AsyncHandler(async (req, res) => {
   // Full key replacement (rotation) requires group admin or creator privilege (Audit H6)
   if (!merge && !isAdminOrCreator) {
     return res.status(403).json(new ApiResponse(403, null, "Only group admins can rotate the entire key map"));
+  }
+
+  // Prevent accidental overwrite of existing group keys unless explicit rotation is requested
+  const hasExistingKeys =
+    chat.groupKeys && typeof chat.groupKeys === "object" && Object.keys(chat.groupKeys).length > 0;
+  if (!merge && hasExistingKeys && !rotate) {
+    return res.status(409).json(
+      new ApiResponse(409, null, "Group keys already exist. Use merge or explicit rotation.")
+    );
   }
 
   if (groupKeys === null || groupKeys === undefined) {
